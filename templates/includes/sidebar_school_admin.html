@@ -19,98 +19,83 @@
     <div class="nav-item-box">
       <a href="/school-admin/dashboard.html" class="sidebar-link {% if request.path == '/school-admin/' or request.path == '/school-admin/dashboard/' or request.path == '/school-admin/dashboard.html' or request.path == '/school-admin/dashboard/index.html' %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="layout-dashboard"></i></span>
-        <span class="sidebar-link-label">School Dashboard</span>
+        <span class="sidebar-link-label">Dashboard</span>
       </a>
-      <div class="sidebar-tooltip">School Dashboard</div>
+      <div class="sidebar-tooltip">Dashboard</div>
     </div>
   </div>
 
   <!-- Students & Families -->
   <div class="sidebar-group">
-    <div class="sidebar-group-label">Students &amp; Families</div>
+    <div class="sidebar-group-label">Students &amp; Parents</div>
 
-    <div class="nav-item-box {% if '/school-admin/students/' in request.path %}open{% endif %}">
-      <button type="button" class="sidebar-parent-btn {% if '/school-admin/students/' in request.path %}active-parent{% endif %}" aria-expanded="{% if '/school-admin/students/' in request.path %}true{% else %}false{% endif %}">
+    <div class="nav-item-box">
+      <a href="/school-admin/students/list.html" class="sidebar-link {% if '/school-admin/students/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="graduation-cap"></i></span>
-        <span class="sidebar-link-label">Student Management</span>
-        <i data-lucide="chevron-right" class="sidebar-chevron"></i>
-      </button>
-      <div class="sidebar-tooltip">Student Management</div>
-      <div class="sidebar-submenu">
-        <a href="/school-admin/students/list.html" class="sidebar-sublink {% if request.path == '/school-admin/students/' or request.path == '/school-admin/students/list.html' %}active{% endif %}">Student Directory</a>
-        <a href="/school-admin/students/add.html" class="sidebar-sublink {% if request.path == '/school-admin/students/add.html' %}active{% endif %}">Enroll Student</a>
-      </div>
+        <span class="sidebar-link-label">Students</span>
+      </a>
+      <div class="sidebar-tooltip">Students</div>
     </div>
 
     <div class="nav-item-box">
       <a href="/school-admin/bulk-upload/index.html" class="sidebar-link {% if '/school-admin/bulk-upload/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="file-spreadsheet"></i></span>
-        <span class="sidebar-link-label">Bulk Student Upload</span>
+        <span class="sidebar-link-label">Bulk Upload (Excel)</span>
       </a>
-      <div class="sidebar-tooltip">Bulk Student Upload</div>
+      <div class="sidebar-tooltip">Bulk Upload (Excel)</div>
     </div>
 
-    <div class="nav-item-box {% if '/school-admin/classes/' in request.path %}open{% endif %}">
-      <button type="button" class="sidebar-parent-btn {% if '/school-admin/classes/' in request.path %}active-parent{% endif %}" aria-expanded="{% if '/school-admin/classes/' in request.path %}true{% else %}false{% endif %}">
+    <div class="nav-item-box">
+      <a href="/school-admin/classes/" class="sidebar-link {% if '/school-admin/classes/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="layout-grid"></i></span>
         <span class="sidebar-link-label">Classes &amp; Sections</span>
-        <i data-lucide="chevron-right" class="sidebar-chevron"></i>
-      </button>
+      </a>
       <div class="sidebar-tooltip">Classes &amp; Sections</div>
-      <div class="sidebar-submenu">
-        <a href="/school-admin/classes/" class="sidebar-sublink {% if request.path == '/school-admin/classes/' or request.path == '/school-admin/classes/list.html' %}active{% endif %}">Manage Classes</a>
-        <a href="/school-admin/classes/sections.html" class="sidebar-sublink {% if request.path == '/school-admin/classes/sections.html' %}active{% endif %}">Manage Sections</a>
-      </div>
     </div>
 
-    <div class="nav-item-box {% if '/school-admin/guardians/' in request.path %}open{% endif %}">
-      <button type="button" class="sidebar-parent-btn {% if '/school-admin/guardians/' in request.path %}active-parent{% endif %}" aria-expanded="{% if '/school-admin/guardians/' in request.path %}true{% else %}false{% endif %}">
+    <div class="nav-item-box">
+      <a href="/school-admin/guardians/" class="sidebar-link {% if '/school-admin/guardians/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="heart-handshake"></i></span>
         <span class="sidebar-link-label">Parents &amp; Guardians</span>
-        <i data-lucide="chevron-right" class="sidebar-chevron"></i>
-      </button>
+      </a>
       <div class="sidebar-tooltip">Parents &amp; Guardians</div>
-      <div class="sidebar-submenu">
-        <a href="/school-admin/guardians/" class="sidebar-sublink {% if request.path == '/school-admin/guardians/' or request.path == '/school-admin/guardians/list.html' %}active{% endif %}">Guardian &amp; Whitelist</a>
-        <a href="/school-admin/guardians/add.html" class="sidebar-sublink {% if request.path == '/school-admin/guardians/add.html' %}active{% endif %}">Add Guardian</a>
-      </div>
     </div>
 
     <div class="nav-item-box">
       <a href="/school-admin/student-codes/" class="sidebar-link {% if '/school-admin/student-codes/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="key-round"></i></span>
-        <span class="sidebar-link-label">Student Unique Codes</span>
+        <span class="sidebar-link-label">Calling Codes</span>
       </a>
-      <div class="sidebar-tooltip">Student Unique Codes</div>
+      <div class="sidebar-tooltip">Calling Codes</div>
     </div>
 
     <div class="nav-item-box">
       <a href="/school-admin/student-status/" class="sidebar-link {% if '/school-admin/student-status/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="user-check"></i></span>
-        <span class="sidebar-link-label">Activation &amp; Status</span>
+        <span class="sidebar-link-label">Active / Pause Status</span>
       </a>
-      <div class="sidebar-tooltip">Activation &amp; Status</div>
+      <div class="sidebar-tooltip">Active / Pause Status</div>
     </div>
   </div>
 
-  <!-- Calling Rules & Credits -->
+  <!-- Calling & Recharges -->
   <div class="sidebar-group">
-    <div class="sidebar-group-label">Calling Rules &amp; Credits</div>
+    <div class="sidebar-group-label">Calling &amp; Recharges</div>
 
     <div class="nav-item-box">
       <a href="/school-admin/calling-schedules/" class="sidebar-link {% if '/school-admin/calling-schedules/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="calendar-range"></i></span>
-        <span class="sidebar-link-label">Calling Schedules</span>
+        <span class="sidebar-link-label">Calling Times</span>
       </a>
-      <div class="sidebar-tooltip">Calling Schedules</div>
+      <div class="sidebar-tooltip">Calling Times</div>
     </div>
 
     <div class="nav-item-box">
       <a href="/school-admin/calling-duration/" class="sidebar-link {% if '/school-admin/calling-duration/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="timer"></i></span>
-        <span class="sidebar-link-label">Calling Duration</span>
+        <span class="sidebar-link-label">Call Time Limit</span>
       </a>
-      <div class="sidebar-tooltip">Calling Duration</div>
+      <div class="sidebar-tooltip">Call Time Limit</div>
     </div>
 
     <div class="nav-item-box">
@@ -121,80 +106,62 @@
       <div class="sidebar-tooltip">Student Validity</div>
     </div>
 
-    <div class="nav-item-box {% if '/school-admin/recharges/' in request.path %}open{% endif %}">
-      <button type="button" class="sidebar-parent-btn {% if '/school-admin/recharges/' in request.path %}active-parent{% endif %}" aria-expanded="{% if '/school-admin/recharges/' in request.path %}true{% else %}false{% endif %}">
+    <div class="nav-item-box">
+      <a href="/school-admin/recharges/overview.html" class="sidebar-link {% if '/school-admin/recharges/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="zap"></i></span>
-        <span class="sidebar-link-label">Recharge Desk</span>
-        <i data-lucide="chevron-right" class="sidebar-chevron"></i>
-      </button>
-      <div class="sidebar-tooltip">Recharge Desk</div>
-      <div class="sidebar-submenu">
-        <a href="/school-admin/recharges/overview.html" class="sidebar-sublink {% if request.path == '/school-admin/recharges/overview/' or request.path == '/school-admin/recharges/overview.html' %}active{% endif %}">Overview &amp; History</a>
-        <a href="/school-admin/recharges/student-recharge.html" class="sidebar-sublink {% if request.path == '/school-admin/recharges/student-recharge/' or request.path == '/school-admin/recharges/student-recharge.html' %}active{% endif %}">Recharge Student Account</a>
-      </div>
+        <span class="sidebar-link-label">Recharges</span>
+      </a>
+      <div class="sidebar-tooltip">Recharges</div>
     </div>
 
     <div class="nav-item-box">
       <a href="/school-admin/call-history/index.html" class="sidebar-link {% if '/school-admin/call-history/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="phone-call"></i></span>
-        <span class="sidebar-link-label">Campus Call History</span>
+        <span class="sidebar-link-label">Call History</span>
       </a>
-      <div class="sidebar-tooltip">Campus Call History</div>
+      <div class="sidebar-tooltip">Call History</div>
     </div>
   </div>
 
-  <!-- Hostel & Reporting -->
+  <!-- Devices, Wardens & Reports -->
   <div class="sidebar-group">
-    <div class="sidebar-group-label">Hostel &amp; Reporting</div>
+    <div class="sidebar-group-label">Devices &amp; Reports</div>
 
-    <div class="nav-item-box {% if '/school-admin/device-assignments/' in request.path %}open{% endif %}">
-      <button type="button" class="sidebar-parent-btn {% if '/school-admin/device-assignments/' in request.path %}active-parent{% endif %}" aria-expanded="{% if '/school-admin/device-assignments/' in request.path %}true{% else %}false{% endif %}">
-        <span class="sidebar-link-icon"><i data-lucide="tablet"></i></span>
-        <span class="sidebar-link-label">Device Assignments</span>
-        <i data-lucide="chevron-right" class="sidebar-chevron"></i>
-      </button>
-      <div class="sidebar-tooltip">Device Assignments</div>
-      <div class="sidebar-submenu">
-        <a href="/school-admin/device-assignments/list.html" class="sidebar-sublink {% if request.path == '/school-admin/device-assignments/list.html' %}active{% endif %}">All Enrolled Devices</a>
-        <a href="/school-admin/device-assignments/assign.html" class="sidebar-sublink {% if request.path == '/school-admin/device-assignments/assign.html' %}active{% endif %}">Assign Device / Phone</a>
-      </div>
+    <div class="nav-item-box">
+      <a href="/school-admin/device-assignments/list.html" class="sidebar-link {% if '/school-admin/device-assignments/' in request.path %}active{% endif %}">
+        <span class="sidebar-link-icon"><i data-lucide="smartphone"></i></span>
+        <span class="sidebar-link-label">Phones &amp; Assignments</span>
+      </a>
+      <div class="sidebar-tooltip">Phones &amp; Assignments</div>
     </div>
 
-    <div class="nav-item-box {% if '/school-admin/hostel-wardens/' in request.path %}open{% endif %}">
-      <button type="button" class="sidebar-parent-btn {% if '/school-admin/hostel-wardens/' in request.path %}active-parent{% endif %}" aria-expanded="{% if '/school-admin/hostel-wardens/' in request.path %}true{% else %}false{% endif %}">
+    <div class="nav-item-box">
+      <a href="/school-admin/hostel-wardens/list.html" class="sidebar-link {% if '/school-admin/hostel-wardens/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="user-cog"></i></span>
         <span class="sidebar-link-label">Hostel Wardens</span>
+      </a>
+      <div class="sidebar-tooltip">Hostel Wardens</div>
+    </div>
+
+    <div class="nav-item-box {% if '/school-admin/student-reports/' in request.path or '/school-admin/class-reports/' in request.path %}open{% endif %}">
+      <button type="button" class="sidebar-parent-btn {% if '/school-admin/student-reports/' in request.path or '/school-admin/class-reports/' in request.path %}active-parent{% endif %}" aria-expanded="{% if '/school-admin/student-reports/' in request.path or '/school-admin/class-reports/' in request.path %}true{% else %}false{% endif %}">
+        <span class="sidebar-link-icon"><i data-lucide="bar-chart-2"></i></span>
+        <span class="sidebar-link-label">Reports</span>
         <i data-lucide="chevron-right" class="sidebar-chevron"></i>
       </button>
-      <div class="sidebar-tooltip">Hostel Wardens</div>
+      <div class="sidebar-tooltip">Reports</div>
       <div class="sidebar-submenu">
-        <a href="/school-admin/hostel-wardens/list.html" class="sidebar-sublink {% if request.path == '/school-admin/hostel-wardens/list.html' %}active{% endif %}">Warden Duty List</a>
-        <a href="/school-admin/hostel-wardens/add.html" class="sidebar-sublink {% if request.path == '/school-admin/hostel-wardens/add.html' %}active{% endif %}">Add Duty Warden</a>
+        <a href="/school-admin/student-reports/index.html" class="sidebar-sublink {% if '/school-admin/student-reports/' in request.path %}active{% endif %}">Student Reports</a>
+        <a href="/school-admin/class-reports/index.html" class="sidebar-sublink {% if '/school-admin/class-reports/' in request.path %}active{% endif %}">Class Reports</a>
       </div>
-    </div>
-
-    <div class="nav-item-box">
-      <a href="/school-admin/student-reports/index.html" class="sidebar-link {% if '/school-admin/student-reports/' in request.path %}active{% endif %}">
-        <span class="sidebar-link-icon"><i data-lucide="file-text"></i></span>
-        <span class="sidebar-link-label">Student-wise Reports</span>
-      </a>
-      <div class="sidebar-tooltip">Student-wise Reports</div>
-    </div>
-
-    <div class="nav-item-box">
-      <a href="/school-admin/class-reports/index.html" class="sidebar-link {% if '/school-admin/class-reports/' in request.path %}active{% endif %}">
-        <span class="sidebar-link-icon"><i data-lucide="bar-chart-2"></i></span>
-        <span class="sidebar-link-label">Class-wise Reports</span>
-      </a>
-      <div class="sidebar-tooltip">Class-wise Reports</div>
     </div>
 
     <div class="nav-item-box">
       <a href="/school-admin/settings/index.html" class="sidebar-link {% if '/school-admin/settings/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="settings"></i></span>
-        <span class="sidebar-link-label">Profile &amp; Settings</span>
+        <span class="sidebar-link-label">School Settings</span>
       </a>
-      <div class="sidebar-tooltip">Profile &amp; Settings</div>
+      <div class="sidebar-tooltip">School Settings</div>
     </div>
   </div>
 </nav>

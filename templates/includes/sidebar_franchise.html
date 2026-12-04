@@ -13,54 +13,44 @@
 </div>
 
 <nav class="sidebar-nav-scroll" aria-label="Franchise Partner Navigation">
-  <!-- Partner Overview -->
+  <!-- Overview -->
   <div class="sidebar-group">
-    <div class="sidebar-group-label">Partner Overview</div>
+    <div class="sidebar-group-label">Overview</div>
     <div class="nav-item-box">
       <a href="/franchise/dashboard.html" class="sidebar-link {% if request.path == '/franchise/' or request.path == '/franchise/dashboard/' or request.path == '/franchise/dashboard.html' or request.path == '/franchise/dashboard/index.html' %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="layout-dashboard"></i></span>
-        <span class="sidebar-link-label">Franchise Dashboard</span>
+        <span class="sidebar-link-label">Dashboard</span>
       </a>
-      <div class="sidebar-tooltip">Franchise Dashboard</div>
+      <div class="sidebar-tooltip">Dashboard</div>
     </div>
   </div>
 
-  <!-- Campus & Student Ops -->
+  <!-- Schools & Students -->
   <div class="sidebar-group">
-    <div class="sidebar-group-label">Campus &amp; Student Ops</div>
+    <div class="sidebar-group-label">Schools &amp; Students</div>
 
-    <div class="nav-item-box {% if '/franchise/schools/' in request.path %}open{% endif %}">
-      <button type="button" class="sidebar-parent-btn {% if '/franchise/schools/' in request.path %}active-parent{% endif %}" aria-expanded="{% if '/franchise/schools/' in request.path %}true{% else %}false{% endif %}">
+    <div class="nav-item-box">
+      <a href="/franchise/schools/list.html" class="sidebar-link {% if '/franchise/schools/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="building-2"></i></span>
-        <span class="sidebar-link-label">Assigned Schools</span>
-        <i data-lucide="chevron-right" class="sidebar-chevron"></i>
-      </button>
-      <div class="sidebar-tooltip">Assigned Schools</div>
-      <div class="sidebar-submenu">
-        <a href="/franchise/schools/list.html" class="sidebar-sublink {% if request.path == '/franchise/schools/list.html' %}active{% endif %}">Assigned School List</a>
-        <a href="/franchise/schools/add.html" class="sidebar-sublink {% if request.path == '/franchise/schools/add.html' %}active{% endif %}">Onboard School</a>
-      </div>
+        <span class="sidebar-link-label">Schools</span>
+      </a>
+      <div class="sidebar-tooltip">Schools</div>
     </div>
 
-    <div class="nav-item-box {% if '/franchise/students/' in request.path %}open{% endif %}">
-      <button type="button" class="sidebar-parent-btn {% if '/franchise/students/' in request.path %}active-parent{% endif %}" aria-expanded="{% if '/franchise/students/' in request.path %}true{% else %}false{% endif %}">
+    <div class="nav-item-box">
+      <a href="/franchise/students/list.html" class="sidebar-link {% if '/franchise/students/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="users"></i></span>
-        <span class="sidebar-link-label">Student Directory</span>
-        <i data-lucide="chevron-right" class="sidebar-chevron"></i>
-      </button>
-      <div class="sidebar-tooltip">Student Directory</div>
-      <div class="sidebar-submenu">
-        <a href="/franchise/students/list.html" class="sidebar-sublink {% if request.path == '/franchise/students/list.html' %}active{% endif %}">Student List</a>
-        <a href="/franchise/students/add.html" class="sidebar-sublink {% if request.path == '/franchise/students/add.html' %}active{% endif %}">Add Student</a>
-      </div>
+        <span class="sidebar-link-label">Students</span>
+      </a>
+      <div class="sidebar-tooltip">Students</div>
     </div>
 
     <div class="nav-item-box">
       <a href="/franchise/bulk-upload/index.html" class="sidebar-link {% if '/franchise/bulk-upload/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="file-spreadsheet"></i></span>
-        <span class="sidebar-link-label">Bulk Student Upload</span>
+        <span class="sidebar-link-label">Bulk Upload (Excel)</span>
       </a>
-      <div class="sidebar-tooltip">Bulk Student Upload</div>
+      <div class="sidebar-tooltip">Bulk Upload (Excel)</div>
     </div>
 
     <div class="nav-item-box">
@@ -72,9 +62,9 @@
     </div>
   </div>
 
-  <!-- Calling & Validity -->
+  <!-- Calling & Recharges -->
   <div class="sidebar-group">
-    <div class="sidebar-group-label">Calling &amp; Validity</div>
+    <div class="sidebar-group-label">Calling &amp; Recharges</div>
 
     <div class="nav-item-box">
       <a href="/franchise/validity/index.html" class="sidebar-link {% if '/franchise/validity/' in request.path %}active{% endif %}">
@@ -87,25 +77,25 @@
     <div class="nav-item-box">
       <a href="/franchise/recharges/" class="sidebar-link {% if '/franchise/recharges/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="zap"></i></span>
-        <span class="sidebar-link-label">Recharge Management</span>
+        <span class="sidebar-link-label">Recharges</span>
       </a>
-      <div class="sidebar-tooltip">Recharge Management</div>
+      <div class="sidebar-tooltip">Recharges</div>
     </div>
 
     <div class="nav-item-box">
       <a href="/franchise/calling-duration/" class="sidebar-link {% if '/franchise/calling-duration/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="timer"></i></span>
-        <span class="sidebar-link-label">Calling Duration</span>
+        <span class="sidebar-link-label">Call Time Limit</span>
       </a>
-      <div class="sidebar-tooltip">Calling Duration</div>
+      <div class="sidebar-tooltip">Call Time Limit</div>
     </div>
 
     <div class="nav-item-box">
       <a href="/franchise/calling-schedules/" class="sidebar-link {% if '/franchise/calling-schedules/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="clock-4"></i></span>
-        <span class="sidebar-link-label">Calling Schedules</span>
+        <span class="sidebar-link-label">Calling Times</span>
       </a>
-      <div class="sidebar-tooltip">Calling Schedules</div>
+      <div class="sidebar-tooltip">Calling Times</div>
     </div>
 
     <div class="nav-item-box">
@@ -117,40 +107,40 @@
     </div>
   </div>
 
-  <!-- Commercials & Analytics -->
+  <!-- Earnings & Reports -->
   <div class="sidebar-group">
-    <div class="sidebar-group-label">Commercials &amp; Analytics</div>
+    <div class="sidebar-group-label">Earnings &amp; Reports</div>
 
     <div class="nav-item-box">
       <a href="/franchise/commissions/index.html" class="sidebar-link {% if '/franchise/commissions/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="coins"></i></span>
-        <span class="sidebar-link-label">Revenue &amp; Commissions</span>
+        <span class="sidebar-link-label">Commissions</span>
       </a>
-      <div class="sidebar-tooltip">Revenue &amp; Commissions</div>
+      <div class="sidebar-tooltip">Commissions</div>
     </div>
 
     <div class="nav-item-box">
       <a href="/franchise/transactions/index.html" class="sidebar-link {% if '/franchise/transactions/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="receipt"></i></span>
-        <span class="sidebar-link-label">Payment &amp; Transactions</span>
+        <span class="sidebar-link-label">Transactions</span>
       </a>
-      <div class="sidebar-tooltip">Payment &amp; Transactions</div>
+      <div class="sidebar-tooltip">Transactions</div>
     </div>
 
     <div class="nav-item-box">
       <a href="/franchise/reports/index.html" class="sidebar-link {% if '/franchise/reports/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="bar-chart-3"></i></span>
-        <span class="sidebar-link-label">School &amp; Student Reports</span>
+        <span class="sidebar-link-label">Reports</span>
       </a>
-      <div class="sidebar-tooltip">School &amp; Student Reports</div>
+      <div class="sidebar-tooltip">Reports</div>
     </div>
 
     <div class="nav-item-box">
       <a href="/franchise/settings/index.html" class="sidebar-link {% if '/franchise/settings/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="settings"></i></span>
-        <span class="sidebar-link-label">Profile &amp; Settings</span>
+        <span class="sidebar-link-label">Settings</span>
       </a>
-      <div class="sidebar-tooltip">Profile &amp; Settings</div>
+      <div class="sidebar-tooltip">Settings</div>
     </div>
   </div>
 </nav>

@@ -92,9 +92,9 @@
                 </div>
                 <div class="row g-3">
                   <div class="col-md-12 s2d-field">
-                    <label class="s2d-label" for="franchise_id">Assigned Franchise Partner <span class="req-star">*</span></label>
-                    <select id="franchise_id" name="franchise_id" class="s2d-select" required>
-                      <option value="">Select franchise partner...</option>
+                    <label class="s2d-label" for="franchise_id">Assigned Franchise Partner (Optional)</label>
+                    <select id="franchise_id" name="franchise_id" class="s2d-select">
+                      <option value="">Direct School (No Franchise Assigned)</option>
                       {% for f in franchises %}
                       <option value="{{ f.code }}">{{ f.code }} · {{ f.name }} ({{ f.commission_rate }}%)</option>
                       {% endfor %}

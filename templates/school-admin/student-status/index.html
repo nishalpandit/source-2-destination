@@ -52,7 +52,7 @@
             <form method="POST" action="/school-admin/student-status/index.html" id="formSingleStatus">
               {% csrf_token %}
               <div class="row g-3 align-items-end">
-                <div class="col-md-4">
+                <div class="col-md-5">
                   <label class="s2d-label">Target Student <span class="req-star">*</span></label>
                   <select name="student_id" id="selectTargetStudent" class="s2d-select" required>
                     {% for s in students %}
@@ -62,7 +62,7 @@
                     {% endfor %}
                   </select>
                 </div>
-                <div class="col-md-3">
+                <div class="col-md-4">
                   <label class="s2d-label">New Status <span class="req-star">*</span></label>
                   <select name="status" id="selectNewStatus" class="s2d-select" required>
                     <option value="Active">Active (Calling Permitted)</option>
@@ -71,10 +71,6 @@
                   </select>
                 </div>
                 <div class="col-md-3">
-                  <label class="s2d-label">Transition Reason <span class="req-star">*</span></label>
-                  <input type="text" name="reason" id="inputReason" class="s2d-input" placeholder="e.g. Returned from medical leave" required>
-                </div>
-                <div class="col-md-2">
                   <button type="submit" id="btnApplySingleStatus" class="btn-s2d btn-s2d-primary w-100"><i data-lucide="refresh-cw"></i><span>Apply Status</span></button>
                 </div>
               </div>
@@ -89,31 +85,7 @@
         </div>
 
         <div class="mb-4" data-s2d-table="sch-students-table"></div>
-        <div class="s2d-card">
-          <div class="s2d-card-header"><h3 class="s2d-card-title">Account Status Transition History</h3></div>
-          <div class="s2d-table-wrap">
-            <table class="s2d-table">
-              <thead><tr><th>Timestamp</th><th>Student</th><th>Transition</th><th>Reason</th><th>Authorized By</th></tr></thead>
-              <tbody>
-                {% for log in status_logs %}
-                <tr>
-                  <td class="mono-code">{{ log.timestamp|date:"Y-m-d H:i" }}</td>
-                  <td class="cell-primary">{{ log.student.name }} <span class="mono-code">({{ log.student.calling_code }})</span></td>
-                  <td>
-                    <span class="s2d-badge s2d-badge-secondary">{{ log.previous_status }}</span> &rarr;
-                    <span class="s2d-badge {% if log.new_status == 'Active' %}s2d-badge-success{% elif log.new_status == 'Suspended' %}s2d-badge-danger{% else %}s2d-badge-warning{% endif %}">{{ log.new_status }}</span>
-                  </td>
-                  <td>{{ log.reason }}</td>
-                  <td>{{ log.authorized_by }}</td>
-                </tr>
-                {% empty %}
-                <tr><td colspan="5" class="text-center text-muted py-3">No status transitions recorded yet.</td></tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </div>
-        </div>
-    
+
       </main>
     </div>
   </div>
@@ -160,8 +132,6 @@
           e.preventDefault();
           const studentCode = document.getElementById('selectTargetStudent').value;
           const newStatus = document.getElementById('selectNewStatus').value;
-          const reasonInput = document.getElementById('inputReason');
-          const reason = reasonInput.value.trim() || 'Lifecycle administrative change';
           const btn = document.getElementById('btnApplySingleStatus');
           const oldBtnText = btn.innerHTML;
           btn.disabled = true;
@@ -177,8 +147,7 @@
               },
               body: JSON.stringify({
                 student_id: studentCode,
-                status: newStatus,
-                reason: reason
+                status: newStatus
               })
             });
             const res = await resp.json();
@@ -201,7 +170,6 @@
                 description: res.message,
                 type: 'success'
               });
-              reasonInput.value = '';
             } else {
               window.S2DNotify.show({
                 title: 'Update Error',
@@ -274,6 +242,10 @@
               table.renderRows();
             }
             updateBadgeCounts(res.active_count, res.inactive_count, res.suspended_count);
+            selectedIds.forEach(sid => {
+              const selOpt = document.querySelector(`#selectTargetStudent option[value="${sid}"]`);
+              if (selOpt) selOpt.textContent = selOpt.textContent.replace(/Current: \w+/, `Current: ${newStatus}`);
+            });
             window.S2DNotify.show({
               title: `Batch ${newStatus} Complete`,
               description: res.message,

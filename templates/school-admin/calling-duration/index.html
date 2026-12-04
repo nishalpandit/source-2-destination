@@ -30,46 +30,76 @@
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3 pb-2 border-bottom border-s2d">
           <div class="d-flex align-items-center gap-2">
             <span class="d-inline-block" style="width:8px;height:8px;border-radius:50%;background:#0284c7;"></span>
-            <span class="fw-semibold text-heading" style="font-size:0.92rem;">Calling Duration Policy &amp; Per-Call Caps</span>
+            <span class="fw-semibold text-heading" style="font-size:0.92rem;">Call Time Limits</span>
             <span class="text-secondary-s2d d-none d-md-inline" style="font-size:0.78rem;">· Inherited &amp; Custom Rules</span>
           </div>
         </div>
+        {% for message in messages %}
+          <div class="alert {% if message.tags == 'error' %}alert-danger{% else %}alert-success{% endif %}" role="status">{{ message }}</div>
+        {% endfor %}
+        {% if is_franchise_managed and not selected_class %}
+          <div class="s2d-callout sky mb-4">
+            <i data-lucide="lock"></i>
+            <div><strong>Franchise-Controlled School Limit:</strong> School-wide call duration ({{ standard_cap }}m/call, {{ campus_daily }}m/day) is managed by <strong>{{ school.franchise.name }}</strong>. Select a specific <strong>Class</strong> below to set a lower limit for that class.</div>
+          </div>
+        {% endif %}
         <div class="row g-3 mb-4">
-          <div class="col-md-4"><div class="kpi-card kpi-card--indigo"><div class="kpi-top"><span class="kpi-label">Inherited Hard Max / Call</span><span class="kpi-icon"><i data-lucide="hard-drive"></i></span></div><div class="kpi-value">{{ global_rule.hard_max_call_duration }}</div><div class="kpi-meta"><span class="kpi-delta up">Super Admin Ceiling</span></div></div></div>
-          <div class="col-md-4"><div class="kpi-card kpi-card--blue"><div class="kpi-top"><span class="kpi-label">Campus Standard Cap</span><span class="kpi-icon"><i data-lucide="clock"></i></span></div><div class="kpi-value">{{ standard_cap }}</div><div class="kpi-meta"><span>Grades 9–11 Default</span></div></div></div>
-          <div class="col-md-4"><div class="kpi-card kpi-card--emerald"><div class="kpi-top"><span class="kpi-label">Junior Wing Cap</span><span class="kpi-icon"><i data-lucide="user"></i></span></div><div class="kpi-value">{{ junior_cap }}</div><div class="kpi-meta"><span>Grades 7–8 Default</span></div></div></div>
+          <div class="col-md-4"><div class="kpi-card h-100">
+            <div class="kpi-top"><span class="kpi-label">Inherited Hard Max / Call</span><span class="kpi-icon"><i data-lucide="shield"></i></span></div>
+            <div class="kpi-value">{{ global_rule.hard_max_call_duration }}</div>
+            <div class="kpi-meta">Super Admin ceiling &middot; {{ global_rule.max_daily_student_cap }} minutes per day</div>
+          </div></div>
+          <div class="col-md-4"><div class="kpi-card h-100">
+            <div class="kpi-top"><span class="kpi-label">School-Wide Limit / Call</span><span class="kpi-icon"><i data-lucide="clock"></i></span></div>
+            <div class="kpi-value">{{ standard_cap }}</div>
+            <div class="kpi-meta">{{ campus_daily }} minutes per day</div>
+          </div></div>
+          <div class="col-md-4"><div class="kpi-card h-100">
+            <div class="kpi-top"><span class="kpi-label">{% if selected_class %}{{ selected_class.name }} Limit / Call{% else %}School-Wide Daily Limit{% endif %}</span><span class="kpi-icon"><i data-lucide="timer"></i></span></div>
+            <div class="kpi-value">{% if selected_class %}{{ selected_max_call }}{% else %}{{ campus_daily }}{% endif %}</div>
+            <div class="kpi-meta">{% if selected_class %}{{ selected_daily }} minutes per day &middot; {% if class_rule %}Saved rule{% else %}Inherits school limits{% endif %}{% else %}Minutes per student per day{% endif %}</div>
+          </div></div>
         </div>
+
         <div class="s2d-card"><div class="s2d-card-body">
-          <form method="POST" action="index.html" data-s2d-form data-success-title="Campus Duration Configuration Saved" data-success-desc="Campus duration limits updated.">
-            {% csrf_token %}
-            <div class="row g-3">
-              <div class="col-md-4 s2d-field">
-                <label class="s2d-label">Scope <span class="req-star">*</span></label>
-                <select name="scope" class="s2d-select">
-                  <option value="School-Wide Default">School-Wide Default</option>
-                  <option value="Grades 7–8 (Junior Wing)">Grades 7–8 (Junior Wing)</option>
-                  <option value="Grades 11–12 (Senior Wing)">Grades 11–12 (Senior Wing)</option>
+          <div class="row g-3">
+            <div class="col-md-4 s2d-field">
+              <form method="get" action="{% url 'source2destination:school_admin_calling_duration' %}">
+                <label class="s2d-label" for="duration-scope">Scope</label>
+                <select id="duration-scope" name="scope" class="s2d-select" onchange="this.form.submit()">
+                  <option value="">School-Wide Default</option>
+                  {% for academic_class in classes %}
+                    <option value="{{ academic_class.pk }}"{% if academic_class == selected_class %} selected{% endif %}>{{ academic_class.name }}</option>
+                  {% endfor %}
                 </select>
-              </div>
-              <div class="col-md-4 s2d-field">
-                <label class="s2d-label">Max Per-Call Duration (Max {{ global_rule.hard_max_call_duration }}m) <span class="req-star">*</span></label>
-                <div class="d-flex align-items-center gap-3">
-                  <input type="number" min="3" max="{{ global_rule.hard_max_call_duration }}" name="max_call" class="s2d-input" style="width:80px;" value="{{ standard_cap }}" required>
-                  <span class="text-secondary-s2d" style="font-size:0.78rem;">minutes per call</span>
-                </div>
-              </div>
-              <div class="col-md-4 s2d-field">
-                <label class="s2d-label">Daily Cumulative Limit (Max {{ global_rule.max_daily_student_cap }}m) <span class="req-star">*</span></label>
-                <div class="d-flex align-items-center gap-3">
-                  <input type="number" min="5" max="{{ global_rule.max_daily_student_cap }}" name="daily_limit" class="s2d-input" style="width:80px;" value="15" required>
-                  <span class="text-secondary-s2d" style="font-size:0.78rem;">minutes per day</span>
-                </div>
-              </div>
+                <noscript><button type="submit" class="btn-s2d btn-s2d-secondary mt-2">Load limits</button></noscript>
+              </form>
             </div>
-            <div class="form-actions-bar"><div class="ms-auto"><button type="submit" class="btn-s2d btn-s2d-primary"><i data-lucide="save"></i><span>Update Campus Limits</span></button></div></div>
-          </form>
+            <form method="post" action="{% url 'source2destination:school_admin_calling_duration' %}" id="duration-limits-form" class="col-md-8">
+              {% csrf_token %}
+              <input type="hidden" name="scope" value="{{ selected_class.pk }}">
+              <div class="row g-3">
+                <div class="col-md-6 s2d-field">
+                  <label class="s2d-label" for="{{ form.max_call.id_for_label }}">Per-call limit (max {{ call_ceiling }} min)</label>
+                  <div class="d-flex align-items-center gap-3">{{ form.max_call }} <span class="text-secondary-s2d">minutes per call</span></div>
+                  {% for error in form.max_call.errors %}<p class="text-danger mt-2 mb-0" role="alert">{{ error }}</p>{% endfor %}
+                </div>
+                <div class="col-md-6 s2d-field">
+                  <label class="s2d-label" for="{{ form.daily_limit.id_for_label }}">Daily cumulative limit (max {{ daily_ceiling }} min)</label>
+                  <div class="d-flex align-items-center gap-3">{{ form.daily_limit }} <span class="text-secondary-s2d">minutes per day</span></div>
+                  {% for error in form.daily_limit.errors %}<p class="text-danger mt-2 mb-0" role="alert">{{ error }}</p>{% endfor %}
+                </div>
+              </div>
+            </form>
+          </div>
+          <div class="form-actions-bar d-flex flex-wrap justify-content-between gap-2">
+            <span class="text-secondary-s2d">Class and student limits cannot exceed the {% if is_franchise_managed %}Franchise{% else %}School{% endif %} ceiling ({{ call_ceiling }}m/call, {{ daily_ceiling }}m/day).</span>
+            {% if can_edit %}
+            <button type="submit" form="duration-limits-form" class="btn-s2d btn-s2d-primary"><i data-lucide="save"></i><span>Update {% if selected_class %}Class{% else %}School{% endif %} Limits</span></button>
+            {% endif %}
+          </div>
         </div></div>
-    
+
       </main>
     </div>
   </div>

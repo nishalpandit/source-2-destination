@@ -2,8 +2,10 @@
 Business logic for calling rules, schedules, student validity, and call sessions.
 """
 import math
+import re
 import uuid
 from datetime import datetime, time, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from django.utils import timezone
 from django.db import transaction
 from django.db.models import Sum, Q
@@ -44,38 +46,63 @@ def get_global_validity_rule():
 
 class CallingDurationEngine:
     """Calculates per-call and daily duration limits for a student."""
+    SCHOOL_SCOPE = 'School-Wide Default'
+
+    @classmethod
+    def campus_limits(cls, school, global_rule):
+        rule = CampusDurationRule.objects.filter(
+            school=school, scope=cls.SCHOOL_SCOPE, academic_class__isnull=True
+        ).order_by('pk').first()
+        daily_cap = min(global_rule.max_daily_student_cap,
+                        school.daily_duration_cap or global_rule.max_daily_student_cap)
+        per_call = rule.max_call_duration if rule else global_rule.default_call_duration
+        if rule:
+            daily_cap = min(daily_cap, rule.daily_cumulative_limit)
+        return min(per_call, global_rule.hard_max_call_duration, daily_cap), daily_cap
+
+    @staticmethod
+    def class_rule(school, class_name):
+        rules = CampusDurationRule.objects.filter(school=school).order_by('pk')
+        rule = rules.filter(academic_class__school=school, academic_class__name__iexact=class_name,
+                            academic_class__status='Active').first()
+        if rule:
+            return rule
+
+        # Keep existing wing rules for the grades they were configured for.
+        grade = re.match(r'(?:grade|class)\s*(7|8|11|12)\b', class_name.strip(), re.IGNORECASE)
+        if re.search(r'\bjunior\b', class_name, re.IGNORECASE) or (grade and grade[1] in {'7', '8'}):
+            scopes = ('Grades 7\u20138 (Junior Wing)', 'Junior Wing (Grades 7\u20138)')
+        elif grade:
+            scopes = ('Grades 11\u201312 (Senior Wing)',)
+        else:
+            return None
+        return rules.filter(academic_class__isnull=True, scope__in=scopes).first()
+
+    @staticmethod
+    def minutes_used_today(student):
+        try:
+            school_timezone = ZoneInfo(student.school.timezone)
+        except (ValueError, ZoneInfoNotFoundError):
+            school_timezone = timezone.get_default_timezone()
+        today = timezone.localdate(timezone=school_timezone)
+        start = datetime.combine(today, time.min, tzinfo=school_timezone)
+        end = datetime.combine(today + timedelta(days=1), time.min, tzinfo=school_timezone)
+        return CallRecord.objects.filter(
+            school=student.school, student=student, start_time__gte=start, start_time__lt=end,
+            call_status='Completed',
+        ).aggregate(total=Sum('minutes_deducted'))['total'] or 0
+
     @classmethod
     def resolve_limits(cls, student):
         global_rule = get_global_duration_rule()
-
-        # start with global limits
-        max_call_cap = global_rule.hard_max_call_duration  # 20 mins max
-        daily_cap = global_rule.max_daily_student_cap      # 30 mins max
-
-        # check school override
+        max_call_cap = global_rule.hard_max_call_duration
+        daily_cap = global_rule.max_daily_student_cap
         if student and student.school:
-            campus_rule = CampusDurationRule.objects.filter(
-                school=student.school,
-                scope="School-Wide Default"
-            ).first()
-
-            if campus_rule:
-                max_call_cap = min(max_call_cap, campus_rule.max_call_duration)
-                daily_cap = min(daily_cap, campus_rule.daily_cumulative_limit)
-
-            # Check wing / class override
-            if "Junior" in student.class_name or any(g in student.class_name for g in ["7", "8"]):
-                junior_rule = CampusDurationRule.objects.filter(
-                    school=student.school,
-                    scope="Junior Wing (Grades 7–8)"
-                ).first()
-                if junior_rule:
-                    max_call_cap = min(max_call_cap, junior_rule.max_call_duration)
-                    daily_cap = min(daily_cap, junior_rule.daily_cumulative_limit)
-
-            # Check school level duration cap
-            if student.school.daily_duration_cap:
-                daily_cap = min(daily_cap, student.school.daily_duration_cap)
+            max_call_cap, daily_cap = cls.campus_limits(student.school, global_rule)
+            class_rule = cls.class_rule(student.school, student.class_name)
+            if class_rule:
+                max_call_cap = min(max_call_cap, class_rule.max_call_duration)
+                daily_cap = min(daily_cap, class_rule.daily_cumulative_limit)
 
         # Also bound by individual student assigned daily limit
         if student and student.daily_limit_min:
@@ -100,25 +127,48 @@ class CallingScheduleEngine:
     DAY_ABBREVIATIONS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
 
     @classmethod
+    def _matching_rules(cls, queryset, current_day, previous_day, current_time):
+        from .schedule_forms import expand_days
+        matches = []
+        for sched in queryset:
+            days = expand_days(sched.days_of_week)
+            if sched.start_time < sched.end_time:
+                matches_now = current_day in days and sched.start_time <= current_time < sched.end_time
+            else:
+                matches_now = (
+                    (current_day in days and current_time >= sched.start_time)
+                    or (previous_day in days and current_time < sched.end_time)
+                )
+            if matches_now:
+                matches.append(sched)
+        return matches
+
+    @classmethod
     def is_call_allowed(cls, student, check_dt=None):
         """
         Check if student can place a call right now.
+        Hierarchy:
+        1. Active StudentScheduleException (if time matches)
+        2. Global restricted rules (cannot be bypassed by Franchise or School Admin)
+        3. Franchise restricted rules (cannot be bypassed by School Admin)
+        4. School-wide restricted rules (cannot be bypassed by Class rules)
+        5. Effective schedule tier: Class -> School -> Franchise -> Global -> Default (17:00-21:00)
         Returns (is_allowed: bool, reason: str, window_type: str)
         """
         if check_dt is None:
             check_dt = timezone.localtime()
 
         current_day = cls.DAY_ABBREVIATIONS[check_dt.weekday()]
+        previous_day = cls.DAY_ABBREVIATIONS[(check_dt.weekday() - 1) % 7]
         current_time = check_dt.time()
 
-        # Check 1: Student-wise international timezone exception
+        # Check 1: Student-wise timezone exception
         if student:
             exception = StudentScheduleException.objects.filter(
                 student=student,
                 valid_until__gte=check_dt.date()
             ).first()
             if exception:
-                # e.g. "06:30 – 07:15"
                 try:
                     parts = exception.allowed_window.replace(' ', '').split('–')
                     if len(parts) == 1:
@@ -127,36 +177,87 @@ class CallingScheduleEngine:
                         s_h, s_m = map(int, parts[0].split(':'))
                         e_h, e_m = map(int, parts[1].split(':'))
                         if time(s_h, s_m) <= current_time <= time(e_h, e_m):
-                            return True, "Call permitted under active international timezone exception.", "exception"
+                            return True, "Call permitted under active student exception window.", "exception"
                 except Exception:
                     pass
 
-        # Check 2: School-specific or Global Baseline schedules
         school = student.school if student else None
-        schedules = CallingScheduleRule.objects.filter(
-            Q(school=school) | Q(school__isnull=True),
-            is_active=True
-        ).order_by('school__id', 'start_time')
+        franchise = school.franchise if (school and school.franchise) else None
+
+        # Check 2: Upper-tier restrictions CANNOT be bypassed by lower tiers
+        global_restricted = cls._matching_rules(
+            CallingScheduleRule.objects.filter(
+                school__isnull=True, franchise__isnull=True, policy_type='restricted', is_active=True
+            ),
+            current_day, previous_day, current_time
+        )
+        if global_restricted:
+            rule = global_restricted[0]
+            return False, f"Restricted by global rule: {rule.name}.", "restricted"
+
+        if franchise:
+            franchise_restricted = cls._matching_rules(
+                CallingScheduleRule.objects.filter(
+                    franchise=franchise, school__isnull=True, policy_type='restricted', is_active=True
+                ),
+                current_day, previous_day, current_time
+            )
+            if franchise_restricted:
+                rule = franchise_restricted[0]
+                return False, f"Restricted by franchise rule: {rule.name}.", "restricted"
+
+        if school:
+            school_restricted = cls._matching_rules(
+                CallingScheduleRule.objects.filter(
+                    school=school, academic_class__isnull=True, policy_type='restricted', is_active=True
+                ),
+                current_day, previous_day, current_time
+            )
+            if school_restricted:
+                rule = school_restricted[0]
+                return False, f"Restricted by school rule: {rule.name}.", "restricted"
+
+        # Check 3: Resolve effective schedule tier (Class -> School -> Franchise -> Global)
+        schedules = CallingScheduleRule.objects.none()
+        if school and student and student.class_name:
+            class_qs = CallingScheduleRule.objects.filter(
+                school=school, academic_class__name__iexact=student.class_name, is_active=True
+            )
+            if class_qs.exists():
+                schedules = class_qs
+
+        if not schedules.exists() and school is not None:
+            school_qs = CallingScheduleRule.objects.filter(
+                school=school, academic_class__isnull=True, is_active=True
+            )
+            if school_qs.exists():
+                schedules = school_qs
+
+        if not schedules.exists() and franchise is not None:
+            franchise_qs = CallingScheduleRule.objects.filter(
+                franchise=franchise, school__isnull=True, is_active=True
+            )
+            if franchise_qs.exists():
+                schedules = franchise_qs
 
         if not schedules.exists():
-            # Default window: allow 17:00 - 21:00, curfew outside
+            global_qs = CallingScheduleRule.objects.filter(
+                school__isnull=True, franchise__isnull=True, is_active=True
+            )
+            if global_qs.exists():
+                schedules = global_qs
+
+        if not schedules.exists():
             if time(17, 0) <= current_time <= time(21, 0):
                 return True, "Within regular evening hostel calling hours.", "allowed"
             return False, "Calling disallowed outside evening hostel window (17:00 – 21:00).", "restricted"
 
-        # Check matching schedule rules for current day
-        for sched in schedules:
-            days = [d.strip().upper() for d in sched.days_of_week.split(',')]
-            if current_day in days or "ALL" in days or ("MON-FRI" in sched.days_of_week and current_day in ["MON", "TUE", "WED", "THU", "FRI"]):
-                if sched.start_time <= current_time <= sched.end_time:
-                    if sched.policy_type == 'allowed':
-                        return True, f"Permitted window: {sched.name}.", "allowed"
-                    elif sched.policy_type == 'supervised':
-                        return True, f"Warden-supervised window: {sched.name}.", "supervised"
-                    else:
-                        return False, f"Restricted academic curfew: {sched.name}.", "restricted"
+        matches = cls._matching_rules(schedules, current_day, previous_day, current_time)
+        if matches:
+            priority = {'restricted': 0, 'supervised': 1, 'allowed': 2}
+            sched = min(matches, key=lambda rule: (priority[rule.policy_type], rule.pk))
+            return sched.policy_type != 'restricted', f'{sched.get_policy_type_display()} window: {sched.name}.', sched.policy_type
 
-        # If outside all explicit allowed windows:
         return False, "Current time is outside authorized campus calling slots.", "restricted"
 
 
@@ -171,17 +272,27 @@ class ValidityService:
         if not student.validity_expiry:
             return {"status": "Active", "days_left": 999, "is_usable": True}
 
-        today = timezone.now().date()
-        diff = (student.validity_expiry - today).days
+        expiry = student.validity_expiry
+        if isinstance(expiry, str):
+            try:
+                expiry = datetime.strptime(expiry[:10], "%Y-%m-%d").date()
+            except ValueError:
+                return {"status": "Active", "days_left": 999, "is_usable": True}
+
+        today = timezone.localdate()
+        diff = (expiry - today).days
+
+        rule = get_global_validity_rule()
+        grace_days = max(1, (rule.grace_period_hours + 23) // 24) if rule.grace_period_hours > 0 else 0
 
         if diff >= 14:
             return {"status": "Active", "days_left": diff, "is_usable": True}
         elif 0 <= diff < 14:
             return {"status": "Expiring", "days_left": diff, "is_usable": True}
-        elif -3 <= diff < 0:
+        elif -grace_days <= diff < 0:
             return {"status": "Grace Period", "days_left": diff, "is_usable": True}
         else:
-            return {"status": "Expired", "days_left": diff, "is_usable": False}
+            return {"status": "Expired", "days_left": diff, "is_usable": not rule.auto_suspend_on_expiry}
 
     @classmethod
     def bulk_extend(cls, school, days, reason, target_cohort="School Cohort"):
@@ -314,7 +425,10 @@ class CallAuthorizationEngine:
 
         # check available duration
         dur_limits = CallingDurationEngine.resolve_limits(student)
-        effective_minutes = dur_limits["effective_per_call_limit"]
+        daily_remaining = dur_limits['effective_daily_cap'] - CallingDurationEngine.minutes_used_today(student)
+        if daily_remaining <= 0:
+            return False, 0, "Daily calling limit reached. Calling resumes tomorrow."
+        effective_minutes = min(dur_limits['effective_per_call_limit'], daily_remaining)
 
         if effective_minutes <= 0:
             return False, 0, "Duration limit reached: No calling minutes remaining for today. Recharge required."

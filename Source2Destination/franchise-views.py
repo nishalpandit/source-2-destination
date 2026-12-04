@@ -493,7 +493,14 @@ def student_add(request):
             return HttpResponseBadRequest("Student name is required.")
 
         code = f"STU-{Student.objects.count() + 4001}"
-        calling_code = f"S2D-{school.code[:3] if school else 'SCH'}-{Student.objects.count() + 8801}"
+        calling_code = ""
+        for _ in range(50):
+            cand = str(random.randint(1000, 9999))
+            if not Student.objects.filter(calling_code=cand).exists():
+                calling_code = cand
+                break
+        if not calling_code:
+            calling_code = str(random.randint(10000, 99999))
 
         dob = None
         if request.POST.get('date_of_birth'):
@@ -647,20 +654,44 @@ def calling_duration(request):
 
 
 def calling_schedules(request):
-    """Franchise: Assigned-school calling schedule management."""
+    """Franchise: Configure calling time slots for territory default or assigned schools."""
+    from django.shortcuts import get_object_or_404
+    from django.contrib import messages
+    from .schedule_forms import ScheduleRuleForm, schedule_context
+
     franchise = get_current_franchise(request)
-    schools = School.objects.filter(franchise=franchise).order_by('name')
-    first_school = schools.first()
-    schedules = CallingScheduleRule.objects.filter(
-        Q(school__in=schools) | Q(school__isnull=True),
-        is_active=True
-    ).order_by('start_time')
+    schools = School.objects.filter(franchise=franchise).order_by('name') if franchise else School.objects.none()
+    school_id = request.GET.get('school') or request.POST.get('school')
+    school = get_object_or_404(schools, pk=school_id) if school_id else None
+
+    if school is not None:
+        rules = CallingScheduleRule.objects.filter(school=school)
+    else:
+        rules = CallingScheduleRule.objects.filter(franchise=franchise, school__isnull=True) if franchise else CallingScheduleRule.objects.none()
+
+    instance = get_object_or_404(rules, pk=request.POST.get('rule_id')) if request.method == 'POST' and request.POST.get('rule_id') else None
+    form = None
+
+    if request.method == 'POST':
+        if request.POST.get('action') == 'delete' and instance:
+            instance.delete()
+            messages.success(request, 'Calling window deleted.')
+            return redirect(request.get_full_path())
+        form = ScheduleRuleForm(request.POST, instance=instance, school=school)
+        if form.is_valid():
+            rule = form.save(commit=False)
+            rule.school = school
+            rule.franchise = franchise if school is None else school.franchise
+            rule.save()
+            messages.success(request, 'Calling schedule saved and published.')
+            return redirect(request.get_full_path())
 
     context = {
         "franchise": franchise,
         "schools": schools,
-        "first_school": first_school,
-        "schedules": schedules,
+        "school": school,
+        "scope_empty_label": "Territory Default (All Assigned Schools)",
+        **schedule_context(school, form, franchise=franchise if school is None else None),
     }
     return render(request, 'franchise/calling-schedules/index.html', context)
 

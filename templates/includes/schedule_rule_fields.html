@@ -1,0 +1,21 @@
+{{ form.non_field_errors }}
+<div class="cs-field cs-wide"><label for="{{ form.name.id_for_label }}">Schedule Name <span>*</span></label>{{ form.name }}{{ form.name.errors }}</div>
+{% if form.academic_class %}
+<div class="cs-field cs-wide"><label for="{{ form.academic_class.id_for_label }}">Apply To Class</label>{{ form.academic_class }}{{ form.academic_class.errors }}</div>
+{% endif %}
+<fieldset class="cs-field cs-wide cs-days">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+    <legend style="margin:0;">Days <span>*</span></legend>
+    <div style="display:flex;gap:8px;font-size:11px;">
+      <button type="button" class="cs-select-days-btn text-primary" data-days-mode="all" style="background:none;border:0;padding:0;cursor:pointer;font-weight:600;">Every Day</button>
+      <span style="color:#cbd5e1;">|</span>
+      <button type="button" class="cs-select-days-btn text-primary" data-days-mode="weekdays" style="background:none;border:0;padding:0;cursor:pointer;font-weight:600;">Weekdays</button>
+    </div>
+  </div>
+  <div class="cs-day-options">{% for checkbox in form.days_of_week %}<label class="cs-day">{{ checkbox.tag }}<span>{{ checkbox.choice_label }}</span></label>{% endfor %}</div>
+  {{ form.days_of_week.errors }}
+</fieldset>
+<div class="cs-field"><label for="{{ form.start_time.id_for_label }}">From Time <span>*</span></label>{{ form.start_time }}{{ form.start_time.errors }}</div>
+<div class="cs-field"><label for="{{ form.end_time.id_for_label }}">To Time <span>*</span></label>{{ form.end_time }}{{ form.end_time.errors }}</div>
+<div class="cs-field cs-wide"><label for="{{ form.policy_type.id_for_label }}">Rule Type</label>{{ form.policy_type }}{{ form.policy_type.errors }}</div>
+<label class="cs-active cs-wide">{{ form.is_active }}<span><strong>Active</strong><small>Turn this schedule on right away.</small></span></label>

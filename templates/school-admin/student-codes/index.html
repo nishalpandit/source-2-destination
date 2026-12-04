@@ -27,48 +27,51 @@
       <header class="app-topbar" id="app-topbar"></header>
       <main class="app-content">
 
-        <!-- Sleek Student Codes Action Toolbar -->
+        <!-- Simple Student Calling Codes Header -->
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3 pb-2 border-bottom border-s2d">
           <div class="d-flex align-items-center gap-2">
             <span class="d-inline-block" style="width:8px;height:8px;border-radius:50%;background:#0284c7;"></span>
-            <span class="fw-semibold text-heading" style="font-size:0.92rem;">Student Unique Calling Codes</span>
-            <span class="badge s2d-badge-subtle">Cryptographic Engine</span>
+            <span class="fw-semibold text-heading" style="font-size:0.95rem;">Student Calling Codes</span>
           </div>
+          <span class="text-secondary-s2d" style="font-size:0.82rem;">Short 4-digit numbers so young students can log in easily</span>
         </div>
 
         {% if issued_info %}
         <div class="s2d-callout emerald mb-4">
           <i data-lucide="check-circle-2"></i>
-          <div><strong>Unique Code Issued &amp; Activated:</strong> Assigned <code>{{ issued_info.code }}</code> to <strong>{{ issued_info.student_name }}</strong> under policy <em>{{ issued_info.pin_policy }}</em>.</div>
+          <div><strong>New Code Ready:</strong> <strong>{{ issued_info.student_name }}</strong>'s calling code is now <code style="font-size:1rem;font-weight:700;">{{ issued_info.code }}</code> ({{ issued_info.pin_policy }}).</div>
         </div>
         {% endif %}
 
         <div class="s2d-card mb-4">
-          <div class="s2d-card-header"><h3 class="s2d-card-title">Server-Issued Student Calling Code</h3><span class="s2d-badge s2d-badge-indigo">Django Cryptographic Generator</span></div>
+          <div class="s2d-card-header">
+            <h3 class="s2d-card-title">Create or Change Calling Code</h3>
+            <span class="s2d-badge s2d-badge-info">4-Digit Numeric Code</span>
+          </div>
           <div class="s2d-card-body">
             <form method="POST" action="index.html">
               {% csrf_token %}
               <div class="row g-3 align-items-end">
                 <div class="col-md-5">
-                  <label class="s2d-label">Select Student for Code Issuance / Rotation</label>
+                  <label class="s2d-label">Select Student</label>
                   <select name="student_id" class="s2d-select" required>
                     {% for s in students %}
-                    <option value="{{ s.code }}">{{ s.code }} · {{ s.name }} (Current: {{ s.calling_code }})</option>
+                    <option value="{{ s.code }}">{{ s.name }} ({{ s.class_name }}) · Current Code: {{ s.calling_code }}</option>
                     {% empty %}
                     <option value="" disabled>No enrolled students available</option>
                     {% endfor %}
                   </select>
                 </div>
                 <div class="col-md-4">
-                  <label class="s2d-label">Secondary Booth Verification Policy</label>
+                  <label class="s2d-label">Login Option</label>
                   <select name="pin_policy" class="s2d-select">
-                    <option value="Unique Code + 4-Digit Student PIN">Unique Code + 4-Digit Student PIN</option>
-                    <option value="Unique Code + Warden Supervisor Unlock">Unique Code + Warden Supervisor Unlock</option>
-                    <option value="Unique Code + Biometric/Warden Unlock">Unique Code + Biometric/Warden Unlock</option>
+                    <option value="Code + 4-Digit PIN">Code + 4-Digit PIN</option>
+                    <option value="Code Only (Easy Login)">Code Only (Easy Login)</option>
+                    <option value="Warden Approval">Warden Approval</option>
                   </select>
                 </div>
                 <div class="col-md-3">
-                  <button type="submit" class="btn-s2d btn-s2d-primary w-100"><i data-lucide="key-round"></i><span>Issue / Rotate Code</span></button>
+                  <button type="submit" class="btn-s2d btn-s2d-primary w-100"><i data-lucide="key-round"></i><span>Generate New Code</span></button>
                 </div>
               </div>
             </form>
@@ -77,44 +80,49 @@
         <div class="row g-3">
           <div class="col-12">
             <div class="s2d-card">
-              <div class="s2d-card-header"><h3 class="s2d-card-title">Issued Cryptographic Codes</h3><span class="badge s2d-badge-subtle">Copy to clipboard for provisioning</span></div>
+              <div class="s2d-card-header">
+                <h3 class="s2d-card-title">All Student Calling Codes</h3>
+                <span class="badge s2d-badge-subtle">Click Copy to share with student</span>
+              </div>
               <div class="s2d-table-wrap">
                 <table class="s2d-table">
                   <thead>
-                    <tr><th>Student</th><th>Calling Code</th><th>PIN Policy</th><th>Status</th><th>Action</th></tr>
+                    <tr><th>Student</th><th>Calling Code</th><th>Login Option</th><th>Status</th><th>Action</th></tr>
                   </thead>
                   <tbody>
                     {% for c in issued_codes %}
                     <tr>
                       <td>
                         <span class="cell-primary">{{ c.student_name }}</span>
-                        <span class="cell-sub mono-code">{{ c.student_code }} · {{ c.class_name }} {{ c.section }}</span>
+                        <span class="cell-sub">{{ c.class_name }} {{ c.section }}</span>
                       </td>
-                      <td class="mono-code fw-semibold">{{ c.code }}</td>
+                      <td>
+                        <span class="mono-code fw-bold" style="font-size:1.05rem;padding:4px 10px;background:#eef2ff;color:#1e3a8a;border-radius:6px;letter-spacing:0.08em;">{{ c.code }}</span>
+                      </td>
                       <td><span class="action-chip">{{ c.pin_policy }}</span></td>
                       <td>
                         {% if c.status == 'Active' %}
                         <span class="s2d-badge s2d-badge-success">Active</span>
                         {% elif c.status == 'Suspended' %}
-                        <span class="s2d-badge s2d-badge-danger">Suspended</span>
+                        <span class="s2d-badge s2d-badge-danger">Paused</span>
                         {% else %}
                         <span class="s2d-badge s2d-badge-warning">{{ c.status }}</span>
                         {% endif %}
                       </td>
                       <td>
-                        <div class="d-flex align-items-center gap-1">
-                          <button type="button" class="btn-copy" data-copy-text="{{ c.code }}" title="Copy calling code"><i data-lucide="copy" style="width:14px;height:14px;"></i></button>
-                          <button type="button" class="btn-s2d btn-s2d-ghost btn-sm-s2d btn-icon-s2d text-primary" data-code-action="rotate" data-student-id="{{ c.student_code }}" title="Rotate Calling Code"><i data-lucide="refresh-cw" style="width:14px;height:14px;"></i></button>
+                        <div class="d-flex align-items-center gap-2">
+                          <button type="button" class="btn-s2d btn-s2d-secondary btn-xs-s2d btn-copy" data-copy-text="{{ c.code }}" title="Copy code"><i data-lucide="copy" style="width:13px;height:13px;"></i><span>Copy</span></button>
+                          <button type="button" class="btn-s2d btn-s2d-secondary btn-xs-s2d text-primary" data-code-action="rotate" data-student-id="{{ c.student_code }}" title="Generate a new code"><i data-lucide="refresh-cw" style="width:13px;height:13px;"></i><span>New Code</span></button>
                           {% if c.status == 'Active' %}
-                          <button type="button" class="btn-s2d btn-s2d-ghost btn-sm-s2d btn-icon-s2d text-danger" data-code-action="suspend_code" data-student-id="{{ c.student_code }}" title="Suspend Code"><i data-lucide="ban" style="width:14px;height:14px;"></i></button>
+                          <button type="button" class="btn-s2d btn-s2d-secondary btn-xs-s2d text-danger" data-code-action="suspend_code" data-student-id="{{ c.student_code }}" title="Pause this code"><i data-lucide="pause" style="width:13px;height:13px;"></i><span>Pause</span></button>
                           {% else %}
-                          <button type="button" class="btn-s2d btn-s2d-ghost btn-sm-s2d btn-icon-s2d text-success" data-code-action="activate_code" data-student-id="{{ c.student_code }}" title="Activate Code"><i data-lucide="check" style="width:14px;height:14px;"></i></button>
+                          <button type="button" class="btn-s2d btn-s2d-secondary btn-xs-s2d text-success" data-code-action="activate_code" data-student-id="{{ c.student_code }}" title="Activate this code"><i data-lucide="check" style="width:13px;height:13px;"></i><span>Activate</span></button>
                           {% endif %}
                         </div>
                       </td>
                     </tr>
                     {% empty %}
-                    <tr><td colspan="5" class="text-secondary-s2d text-center py-3">No codes issued yet.</td></tr>
+                    <tr><td colspan="5" class="text-secondary-s2d text-center py-3">No calling codes created yet.</td></tr>
                     {% endfor %}
                   </tbody>
                 </table>
@@ -150,14 +158,14 @@
       btn.addEventListener('click', async () => {
         const action = btn.getAttribute('data-code-action');
         const studentId = btn.getAttribute('data-student-id');
-        const actLabel = action === 'rotate' ? 'Rotate / Re-issue Calling Code' : (action === 'suspend_code' ? 'Suspend Calling Code' : 'Activate Calling Code');
+        const actLabel = action === 'rotate' ? 'Generate New Calling Code' : (action === 'suspend_code' ? 'Pause Calling Code' : 'Activate Calling Code');
         const ok = await window.S2DModal.confirm({
           title: `${actLabel}?`,
           recordLabel: `Student ${studentId}`,
           message: action === 'rotate'
-            ? 'A new collision-free cryptographic calling code will be issued immediately in the database.'
-            : `Code status will be updated to ${action === 'suspend_code' ? 'Suspended' : 'Active'} in the live database.`,
-          confirmLabel: action === 'rotate' ? 'Rotate Now' : (action === 'suspend_code' ? 'Suspend Code' : 'Activate Code'),
+            ? 'A new easy 4-digit numeric calling code will be generated for this student.'
+            : `Code status will be updated to ${action === 'suspend_code' ? 'Paused' : 'Active'}.`,
+          confirmLabel: action === 'rotate' ? 'Generate Code' : (action === 'suspend_code' ? 'Pause Code' : 'Activate Code'),
           variant: action === 'suspend_code' ? 'danger' : 'primary'
         });
         if (!ok) return;

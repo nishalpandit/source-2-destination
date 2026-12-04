@@ -136,6 +136,7 @@ urlpatterns = [
     path('school-admin/students/list.html', school_views.students_list, name='school_admin_students_list_html'),
     path('school-admin/students/add.html', school_views.student_add, name='school_admin_student_add'),
     path('school-admin/students/details.html', school_views.student_details, name='school_admin_student_details'),
+    path('school-admin/students/export.csv', school_views.student_export_csv, name='school_admin_student_export_csv'),
     path('school-admin/students/edit.html', school_views.student_edit, name='school_admin_student_edit'),
     path('school-admin/classes/', school_views.classes_list, name='school_admin_classes_list'),
     path('school-admin/classes/list.html', school_views.classes_list, name='school_admin_classes_list_html'),

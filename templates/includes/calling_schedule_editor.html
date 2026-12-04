@@ -1,0 +1,160 @@
+{% load static %}
+<link rel="stylesheet" href="{% static 'css/calling-schedules.css' %}">
+{% if messages %}{% for message in messages %}<div class="alert alert-success" role="status">{{ message }}</div>{% endfor %}{% endif %}
+
+<!-- Compact Header -->
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3 pb-2 border-bottom border-s2d">
+  <div class="d-flex align-items-center gap-2">
+    <span class="d-inline-block" style="width:8px;height:8px;border-radius:50%;background:#0284c7;"></span>
+    <span class="fw-semibold text-heading" style="font-size:0.95rem;">Calling Schedules</span>
+    <span class="text-secondary-s2d" style="font-size:0.82rem;">· {% if school %}{{ school.name }}{% elif franchise %}{{ franchise.name }} (Territory Default){% else %}Global Default{% endif %}</span>
+  </div>
+  <span class="s2d-badge {% if inherited %}s2d-badge-info{% else %}s2d-badge-success{% endif %}">
+    {% if inherited %}Using Default / Inherited Schedule{% else %}Custom Schedule Active{% endif %}
+  </span>
+</div>
+
+{% if schools %}
+<form method="get" class="cs-scope-filter mb-3">
+  <label for="schedule-school" class="fw-semibold">Select Scope:</label>
+  <select id="schedule-school" name="school" class="s2d-select" onchange="this.form.submit()">
+    <option value="">{{ scope_empty_label|default:"Global Default" }}</option>
+    {% for item in schools %}<option value="{{ item.pk }}" {% if school.pk == item.pk %}selected{% endif %}>{{ item.name }}</option>{% endfor %}
+  </select>
+  <noscript><button class="btn-s2d btn-s2d-secondary">Load</button></noscript>
+</form>
+{% endif %}
+
+<!-- Step 1: Add & Manage Calling Times (Primary Workspace First) -->
+<div class="cs-workspace">
+  <section class="s2d-card cs-create">
+    <div class="cs-card-heading">
+      <div class="cs-title">
+        <span class="cs-icon"><i data-lucide="clock"></i></span>
+        <div>
+          <h2>Set Calling Time</h2>
+          <p>Pick a quick preset or choose your own days and hours.</p>
+        </div>
+      </div>
+    </div>
+    <div style="padding:14px 22px 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+      <span style="font-size:11px;font-weight:600;color:#64748b;">Quick Presets:</span>
+      <button type="button" class="btn-s2d btn-s2d-secondary btn-xs-s2d cs-preset-btn" data-name="Evening Calling" data-start="17:00" data-end="21:00" data-days="MON,TUE,WED,THU,FRI,SAT,SUN">Daily 5 PM – 9 PM</button>
+      <button type="button" class="btn-s2d btn-s2d-secondary btn-xs-s2d cs-preset-btn" data-name="Weekday Evening" data-start="17:00" data-end="20:00" data-days="MON,TUE,WED,THU,FRI">Mon–Fri 5 PM – 8 PM</button>
+      <button type="button" class="btn-s2d btn-s2d-secondary btn-xs-s2d cs-preset-btn" data-name="Weekend Morning" data-start="09:00" data-end="13:00" data-days="SAT,SUN">Sat–Sun 9 AM – 1 PM</button>
+    </div>
+    <form method="post" class="cs-form" id="csCreateForm">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="save">
+      {% include 'includes/schedule_rule_fields.html' with form=schedule_form %}
+      <div class="cs-form-footer cs-wide">
+        <span><i data-lucide="check-circle-2"></i> Takes effect immediately</span>
+        <button class="btn-s2d btn-s2d-primary" type="submit"><i data-lucide="save"></i>Save Calling Time</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="s2d-card cs-saved">
+    <div class="cs-card-heading">
+      <div class="cs-title">
+        <span class="cs-icon"><i data-lucide="list"></i></span>
+        <div>
+          <h2>Active Calling Times <span class="cs-count">{{ schedule_rules|length }}</span></h2>
+          <p>Click any saved time below to edit or remove it.</p>
+        </div>
+      </div>
+    </div>
+    <div class="cs-saved-body">
+      {% for rule, form in rule_editors %}
+      <details class="cs-saved-rule">
+        <summary>
+          <span class="cs-rule-icon {{ rule.policy_type }}"><i data-lucide="clock-3"></i></span>
+          <span class="cs-rule-copy">
+            <strong>{{ rule.name }}{% if rule.academic_class %} · {{ rule.academic_class.name }}{% endif %}</strong>
+            <small>{{ rule.start_time|time:'h:i A' }} – {{ rule.end_time|time:'h:i A' }} · {{ rule.get_policy_type_display }}</small>
+            <small>{{ rule.days_of_week }}</small>
+          </span>
+          <span class="cs-status {% if rule.is_active %}active{% endif %}">{% if rule.is_active %}Active{% else %}Off{% endif %}</span>
+          <i class="cs-chevron" data-lucide="chevron-down"></i>
+        </summary>
+        <form method="post" class="cs-form cs-edit-form">
+          {% csrf_token %}
+          <input type="hidden" name="rule_id" value="{{ rule.pk }}">
+          {% include 'includes/schedule_rule_fields.html' %}
+          <div class="cs-edit-actions cs-wide">
+            <button type="submit" name="action" value="save" class="btn-s2d btn-s2d-primary">Save</button>
+            <button type="submit" name="action" value="delete" formnovalidate class="btn-s2d btn-s2d-secondary">Delete</button>
+          </div>
+        </form>
+      </details>
+      {% empty %}
+      <div class="cs-empty" style="padding:40px 20px;">
+        <span class="cs-empty-icon"><i data-lucide="calendar-range"></i></span>
+        <h3>Using Default Time (5:00 PM – 9:00 PM)</h3>
+        <p>Click a quick preset on the left or add your own calling hours.</p>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+</div>
+
+<!-- Weekly Glance Summary -->
+<section class="s2d-card cs-calendar">
+  <div class="cs-card-heading">
+    <div class="cs-title">
+      <span class="cs-icon"><i data-lucide="calendar-days"></i></span>
+      <div>
+        <h2>Weekly Overview</h2>
+        <p>Days and hours when students are allowed to call home.</p>
+      </div>
+    </div>
+    <div class="cs-legend"><span class="allowed">Allowed</span><span class="restricted">Blocked</span><span class="supervised">Warden Present</span></div>
+  </div>
+  <div class="cs-calendar-scroll">
+    <div class="cs-matrix">
+      <div class="cs-matrix-label">TIME</div>
+      {% for day in schedule_days %}<div class="cs-weekday">{{ day }}</div>{% endfor %}
+      {% for row in schedule_rows %}
+      <div class="cs-window-label"><strong>{{ row.rule.name }}</strong><span>{{ row.rule.start_time|time:'h:i A' }} – {{ row.rule.end_time|time:'h:i A' }}</span></div>
+      {% for cell in row.cells %}<div class="cs-cell {{ cell|default:'unscheduled' }}">{{ cell|default:'-'|capfirst }}</div>{% endfor %}
+      {% empty %}
+      <div class="cs-window-label"><strong>Default Evening</strong><span>05:00 PM – 09:00 PM</span></div>
+      {% for day in schedule_days %}<div class="cs-cell allowed">Allowed</div>{% endfor %}
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+<script>
+  document.addEventListener('DOMContentLoaded', function() {
+    document.querySelectorAll('.cs-preset-btn').forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        var form = document.getElementById('csCreateForm');
+        if (!form) return;
+        var nameInp = form.querySelector('input[name="name"]');
+        var startInp = form.querySelector('input[name="start_time"]');
+        var endInp = form.querySelector('input[name="end_time"]');
+        if (nameInp) nameInp.value = btn.getAttribute('data-name') || '';
+        if (startInp) startInp.value = btn.getAttribute('data-start') || '';
+        if (endInp) endInp.value = btn.getAttribute('data-end') || '';
+        var targetDays = (btn.getAttribute('data-days') || '').split(',');
+        form.querySelectorAll('input[name="days_of_week"]').forEach(function(cb) {
+          cb.checked = targetDays.indexOf(cb.value) !== -1;
+        });
+      });
+    });
+
+    document.querySelectorAll('.cs-select-days-btn').forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        var fieldset = btn.closest('fieldset');
+        if (!fieldset) return;
+        var mode = btn.getAttribute('data-days-mode');
+        fieldset.querySelectorAll('input[name="days_of_week"]').forEach(function(cb) {
+          if (mode === 'all') cb.checked = true;
+          else if (mode === 'weekdays') cb.checked = ['MON','TUE','WED','THU','FRI'].indexOf(cb.value) !== -1;
+          else cb.checked = false;
+        });
+      });
+    });
+  });
+</script>

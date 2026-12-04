@@ -26,81 +26,31 @@
     <div class="app-main">
       <header class="app-topbar" id="app-topbar"></header>
       <main class="app-content">
-
-        <!-- Sleek Calling Schedules Action & Filter Toolbar -->
-        <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3 pb-2 border-bottom border-s2d">
-          <div class="s2d-tabs mb-0" data-s2d-tabs="sch-sched-tabs" style="border-bottom:none;padding-bottom:0;">
-            <button type="button" class="s2d-tab-btn active" data-tab-target="sc-weekly">Weekly Calendar View (School)</button>
-            <button type="button" class="s2d-tab-btn" data-tab-target="sc-class">Class-wise Schedules</button>
-            <button type="button" class="s2d-tab-btn" data-tab-target="sc-student">Student-wise Exceptions</button>
-          </div>
-          <div class="d-flex align-items-center gap-2">
-            <span class="d-none d-md-inline-flex align-items-center gap-3 text-secondary-s2d me-2" style="font-size:0.75rem;">
-              <span class="d-inline-flex align-items-center gap-1"><span style="width:8px;height:8px;border-radius:50%;background:#10b981;"></span> Allowed</span>
-              <span class="d-inline-flex align-items-center gap-1"><span style="width:8px;height:8px;border-radius:50%;background:#64748b;"></span> Restricted</span>
-              <span class="d-inline-flex align-items-center gap-1"><span style="width:8px;height:8px;border-radius:50%;background:#8b5cf6;"></span> Supervised</span>
-            </span>
-            <button type="button" class="btn-s2d btn-s2d-primary" data-demo-action="Campus Calling Schedule Published">
-              <i data-lucide="save"></i>
-              <span>Publish Schedule</span>
-            </button>
-          </div>
-        </div>
-        <div id="sch-sched-tabs">
-          <div class="s2d-tab-panel active" id="sc-weekly">
-            <div class="s2d-card"><div class="s2d-card-body">
-              <div class="schedule-grid" data-schedule-matrix>
-                <div class="fw-semibold text-secondary-s2d py-2">WINDOW</div><div class="text-center fw-semibold py-2">MON</div><div class="text-center fw-semibold py-2">TUE</div><div class="text-center fw-semibold py-2">WED</div><div class="text-center fw-semibold py-2">THU</div><div class="text-center fw-semibold py-2">FRI</div><div class="text-center fw-semibold py-2">SAT</div><div class="text-center fw-semibold py-2">SUN</div>
-                <div class="mono-code py-2 text-secondary-s2d">07:00 – 08:00</div><div class="schedule-slot allowed">Allowed</div><div class="schedule-slot allowed">Allowed</div><div class="schedule-slot allowed">Allowed</div><div class="schedule-slot allowed">Allowed</div><div class="schedule-slot allowed">Allowed</div><div class="schedule-slot allowed">Allowed</div><div class="schedule-slot allowed">Allowed</div>
-                <div class="mono-code py-2 text-secondary-s2d">08:00 – 17:15</div><div class="schedule-slot restricted">Restricted</div><div class="schedule-slot restricted">Restricted</div><div class="schedule-slot restricted">Restricted</div><div class="schedule-slot restricted">Restricted</div><div class="schedule-slot restricted">Restricted</div><div class="schedule-slot allowed">Allowed</div><div class="schedule-slot allowed">Allowed</div>
-                <div class="mono-code py-2 text-secondary-s2d">17:30 – 21:00</div><div class="schedule-slot allowed">Allowed</div><div class="schedule-slot allowed">Allowed</div><div class="schedule-slot allowed">Allowed</div><div class="schedule-slot allowed">Allowed</div><div class="schedule-slot allowed">Allowed</div><div class="schedule-slot allowed">Allowed</div><div class="schedule-slot allowed">Allowed</div>
-                <div class="mono-code py-2 text-secondary-s2d">21:00 – 22:00</div><div class="schedule-slot supervised">Supervised</div><div class="schedule-slot supervised">Supervised</div><div class="schedule-slot supervised">Supervised</div><div class="schedule-slot supervised">Supervised</div><div class="schedule-slot allowed">Allowed</div><div class="schedule-slot allowed">Allowed</div><div class="schedule-slot restricted">Restricted</div>
-              </div>
-            </div></div>
-          </div>
-          <div class="s2d-tab-panel" id="sc-class"><div data-s2d-table="sch-classes-table"></div></div>
-          <div class="s2d-tab-panel" id="sc-student">
-            <div class="s2d-card mb-4"><div class="s2d-card-body">
-              <p class="text-secondary-s2d">Grant temporary time-zone exception windows for international boarding students whose parents reside abroad.</p>
-              <form method="POST" action="index.html" data-s2d-form data-success-title="Student Exception Window Saved" data-success-desc="Temporary timezone calling rule created." class="row g-3 align-items-end">
-                {% csrf_token %}
-                <div class="col-md-4">
-                  <label class="s2d-label">Student <span class="req-star">*</span></label>
-                  <select name="student_id" class="s2d-select" required>
-                    {% for s in students %}
-                    <option value="{{ s.code }}">{{ s.name }} ({{ s.calling_code }})</option>
-                    {% endfor %}
-                  </select>
-                </div>
-                <div class="col-md-3"><label class="s2d-label">Allowed Window <span class="req-star">*</span></label><input type="text" name="allowed_window" class="s2d-input mono-code" placeholder="06:30 – 07:15" required></div>
-                <div class="col-md-3"><label class="s2d-label">Valid Until <span class="req-star">*</span></label><input type="date" name="valid_until" class="s2d-input" required></div>
-                <div class="col-md-2"><button type="submit" class="btn-s2d btn-s2d-primary w-100">Grant Rule</button></div>
-              </form>
-            </div></div>
-            {% if exceptions %}
-            <div class="s2d-card">
-              <div class="s2d-card-header"><h3 class="s2d-card-title">Active Timezone Exceptions</h3></div>
-              <div class="s2d-table-wrap">
-                <table class="s2d-table">
-                  <thead><tr><th>Student</th><th>Code</th><th>Allowed Slot</th><th>Valid Until</th><th>Status</th></tr></thead>
-                  <tbody>
-                    {% for ex in exceptions %}
-                    <tr>
-                      <td class="cell-primary">{{ ex.student.name }}</td>
-                      <td class="mono-code">{{ ex.student.calling_code }}</td>
-                      <td class="mono-code">{{ ex.allowed_window }}</td>
-                      <td class="mono-code">{{ ex.valid_until }}</td>
-                      <td><span class="s2d-badge s2d-badge-success">Active Exception</span></td>
-                    </tr>
-                    {% endfor %}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-            {% endif %}
-          </div>
-        </div>
-    
+        {% include 'includes/calling_schedule_editor.html' %}
+<details class="s2d-card cs-exceptions" {% if exception_error or exceptions %}open{% endif %}>
+  <summary class="cs-card-heading" style="cursor:pointer;list-style:none;">
+    <div class="cs-title">
+      <span class="cs-icon"><i data-lucide="users"></i></span>
+      <div>
+        <h2>Special Student Timing (Optional) <span class="cs-count">{{ exceptions|length }}</span></h2>
+        <p>Click to give a specific student extra calling hours (for example, parents living abroad).</p>
+      </div>
+    </div>
+    <i class="cs-chevron" data-lucide="chevron-down"></i>
+  </summary>
+  {% if exception_error %}<div class="alert alert-danger m-3">{{ exception_error }}</div>{% endif %}
+  <form method="post" class="cs-form">{% csrf_token %}<input type="hidden" name="action" value="exception">
+    <div class="cs-field"><label for="exception-student">Student</label><select id="exception-student" name="student_id" class="s2d-select" required>{% for student in students %}<option value="{{ student.pk }}">{{ student.name }} ({{ student.calling_code|default:student.code }})</option>{% endfor %}</select></div>
+    <div class="cs-field"><label for="exception-start">From Time</label><input id="exception-start" class="s2d-input" name="start_time" type="time" required></div>
+    <div class="cs-field"><label for="exception-end">To Time</label><input id="exception-end" class="s2d-input" name="end_time" type="time" required></div>
+    <div class="cs-field"><label for="exception-reason">Reason</label><input id="exception-reason" name="reason" placeholder="e.g. Parents in another timezone" maxlength="255" class="s2d-input" required></div>
+    <div class="cs-field"><label for="exception-expiry">Valid Until</label><input id="exception-expiry" class="s2d-input" name="valid_until" type="date" required></div>
+    <div class="cs-form-footer cs-wide"><button class="btn-s2d btn-s2d-primary">Save Student Timing</button></div>
+  </form>
+  {% if exceptions %}
+  <div class="s2d-table-wrap"><table class="s2d-table"><thead><tr><th>Student</th><th>Allowed Time</th><th>Valid Until</th><th>Reason</th><th>Action</th></tr></thead><tbody>{% for ex in exceptions %}<tr><td>{{ ex.student.name }}</td><td>{{ ex.allowed_window }}</td><td>{{ ex.valid_until }}</td><td>{{ ex.reason }}</td><td><form method="post">{% csrf_token %}<input type="hidden" name="action" value="delete_exception"><input type="hidden" name="exception_id" value="{{ ex.pk }}"><button class="btn-s2d btn-s2d-secondary btn-xs-s2d">Remove</button></form></td></tr>{% endfor %}</tbody></table></div>
+  {% endif %}
+</details>
       </main>
     </div>
   </div>
@@ -116,12 +66,7 @@
   <script src="{% static 'js/forms.js' %}"></script>
   <script src="{% static 'js/charts.js' %}"></script>
   <script src="{% static 'js/animations.js' %}"></script>
-  <script>
-    window.S2D_DEMO = window.S2D_DEMO || {};
-    if ({{ classes_json|safe }}) {
-      window.S2D_DEMO.classes = {{ classes_json|safe }};
-    }
-  </script>
+
   <script src="{% static 'js/app.js' %}"></script>
 </body>
 </html>

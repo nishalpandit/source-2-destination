@@ -35,16 +35,17 @@
             </div>
           </div>
           <div class="d-flex align-items-center gap-2">
-            <a href="recharges/student-recharge.html" class="btn-s2d btn-s2d-secondary btn-sm-s2d"><i data-lucide="zap"></i><span>Recharge Student</span></a>
-            <a href="calling-schedules/index.html" class="btn-s2d btn-s2d-secondary btn-sm-s2d"><i data-lucide="calendar-range"></i><span>Schedules</span></a>
             <a href="students/add.html" class="btn-s2d btn-s2d-primary btn-sm-s2d"><i data-lucide="user-plus"></i><span>Add Student</span></a>
+            <a href="recharges/student-recharge.html" class="btn-s2d btn-s2d-secondary btn-sm-s2d"><i data-lucide="zap"></i><span>Recharge</span></a>
+            <a href="calling-schedules/index.html" class="btn-s2d btn-s2d-secondary btn-sm-s2d"><i data-lucide="calendar-range"></i><span>Calling Times</span></a>
+            <a href="device-assignments/assign.html" class="btn-s2d btn-s2d-secondary btn-sm-s2d"><i data-lucide="smartphone"></i><span>Assign Phone</span></a>
           </div>
         </div>
 
         <!-- 5 Key Metrics -->
         <div class="row g-3 mb-4">
           <!-- 1. Today's Calls -->
-          <div class="col-12 col-md-6 col-xl-4">
+          <div class="col-12 col-md-6 col-xl-3">
             <div class="s2d-stat-card s2d-stat-card--hero">
               <div class="stat-card-top">
                 <span class="stat-card-label">Today's Calls</span>
@@ -59,7 +60,7 @@
           </div>
 
           <!-- 2. Students -->
-          <div class="col-6 col-md-6 col-xl-2">
+          <div class="col-6 col-md-6 col-xl-3">
             <div class="s2d-stat-card s2d-stat-card--indigo">
               <div class="stat-card-top">
                 <span class="stat-card-label">Total Students</span>
@@ -73,12 +74,12 @@
             </div>
           </div>
 
-          <!-- 3. Calling Booths -->
-          <div class="col-6 col-md-6 col-xl-2">
+          <!-- 3. Phones Online -->
+          <div class="col-6 col-md-6 col-xl-3">
             <div class="s2d-stat-card s2d-stat-card--emerald">
               <div class="stat-card-top">
-                <span class="stat-card-label">Calling Booths</span>
-                <span class="stat-icon-well"><i data-lucide="tablet-smartphone"></i></span>
+                <span class="stat-card-label">Phones Online</span>
+                <span class="stat-icon-well"><i data-lucide="smartphone"></i></span>
               </div>
               <div class="stat-card-value">{{ booths_online_count }}</div>
               <div class="stat-card-meta">
@@ -88,30 +89,16 @@
             </div>
           </div>
 
-          <!-- 4. Available Minutes -->
-          <div class="col-6 col-md-6 col-xl-2">
-            <div class="s2d-stat-card s2d-stat-card--amber">
-              <div class="stat-card-top">
-                <span class="stat-card-label">Available Minutes</span>
-                <span class="stat-icon-well"><i data-lucide="timer"></i></span>
-              </div>
-              <div class="stat-card-value" style="font-size:1.85rem;">{{ total_minutes }}</div>
-              <div class="stat-card-meta">
-                <span>Student balance</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- 5. Hostel Wardens -->
-          <div class="col-6 col-md-6 col-xl-2">
+          <!-- 4. Wardens on Duty -->
+          <div class="col-6 col-md-6 col-xl-3">
             <div class="s2d-stat-card s2d-stat-card--violet">
               <div class="stat-card-top">
-                <span class="stat-card-label">Hostel Wardens</span>
+                <span class="stat-card-label">Wardens on Duty</span>
                 <span class="stat-icon-well"><i data-lucide="user-check"></i></span>
               </div>
               <div class="stat-card-value">{{ wardens_on_duty_count }}</div>
               <div class="stat-card-meta">
-                <span class="stat-badge stat-badge--success">On duty</span>
+                <span class="stat-badge stat-badge--success">Active</span>
               </div>
             </div>
           </div>

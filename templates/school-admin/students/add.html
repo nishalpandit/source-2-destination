@@ -36,10 +36,10 @@
           <div class="d-flex align-items-center gap-2"><a href="list.html" class="btn-s2d btn-s2d-secondary"><i data-lucide="arrow-left"></i><span>Student List</span></a></div>
         </div>
         <div class="s2d-card"><div class="s2d-card-body">
-          <form method="POST" action="add.html" data-s2d-form data-warn-unsaved="true" data-redirect="list.html" data-success-title="Student Enrolled" data-success-desc="Student added to campus database.">
+          <form method="POST" action="add.html">
             {% csrf_token %}
             <div class="s2d-form-section">
-              <div class="form-section-meta"><h3>1 · Student &amp; Academic Placement</h3><p>Student Code is issued strictly by the Django backend upon enrollment.</p></div>
+              <div class="form-section-meta"><h3>1 · Student Details</h3><p>A 4-digit calling code is generated automatically for the student.</p></div>
               <div class="row g-3">
                 <div class="col-md-5 s2d-field"><label class="s2d-label">Student Full Name <span class="req-star">*</span></label><input type="text" name="name" class="s2d-input" placeholder="Full legal name" required><span class="field-hint">As per school admission register.</span></div>
                 <div class="col-md-3 s2d-field">
@@ -89,7 +89,7 @@
               <div class="form-section-meta"><h3>3 · Account Status, Validity &amp; Device</h3><p>Link initial calling validity and primary hostel booth device.</p></div>
               <div class="row g-3">
                 <div class="col-md-3 s2d-field"><label class="s2d-label">Account Status <span class="req-star">*</span></label><select name="status" class="s2d-select" required><option value="Active">Active</option><option value="Inactive">Inactive (Hold)</option></select></div>
-                <div class="col-md-3 s2d-field"><label class="s2d-label">Calling Validity Expiry <span class="req-star">*</span></label><input type="date" name="validity_expiry" class="s2d-input" required></div>
+                <div class="col-md-3 s2d-field"><label class="s2d-label">Calling Validity Expiry <span class="req-star">*</span></label><input type="date" name="validity_expiry" class="s2d-input" value="{{ default_validity_expiry }}" required></div>
                 <div class="col-md-3 s2d-field"><label class="s2d-label">4-Digit Student Kiosk PIN <span class="req-star">*</span></label><input type="text" name="pin" class="s2d-input mono-code" maxlength="6" value="1234" required><span class="field-hint">Used for login on booth tablet.</span></div>
                 <div class="col-md-3 s2d-field"><label class="s2d-label">Initial Prepaid Credit (₹)</label><input type="number" name="wallet_balance" class="s2d-input" value="50.00" step="10"></div>
                 <div class="col-md-12 s2d-field"><label class="s2d-label">Hostel Booth Assignment</label>

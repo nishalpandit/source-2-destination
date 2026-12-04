@@ -151,9 +151,9 @@ def schools_list(request):
             "franchise": s.franchise.name if s.franchise else s.franchise_name_cache or "Unassigned",
             "adminName": s.admin_name,
             "adminEmail": s.admin_email,
-            "students": s.enrolled_students or s.student_seats,
+            "students": s.students.count(),
             "studentSeats": s.student_seats,
-            "activeStudents": s.active_students,
+            "activeStudents": s.students.filter(status="Active").count(),
             "subscriptionPlan": s.subscription_plan,
             "subscriptionStatus": s.subscription_status,
             "status": s.status
@@ -224,8 +224,8 @@ def school_add(request):
             subscription_plan=request.POST.get('subscription_plan', 'Campus Growth Annual'),
             billing_cycle=request.POST.get('billing_cycle', 'Annually'),
             student_seats=seats,
-            enrolled_students=seats,
-            active_students=seats if status == 'Active' else 0,
+            enrolled_students=0,
+            active_students=0,
             daily_duration_cap=daily_cap,
             calling_window_start=request.POST.get('calling_window_start', '17:00'),
             calling_window_end=request.POST.get('calling_window_end', '19:30'),
@@ -310,7 +310,7 @@ def school_edit(request, school_id=None):
         school.address = request.POST.get('address', school.address).strip()
 
         # Franchise & principal
-        franchise_id = request.POST.get('franchise_id') or request.POST.get('franchise')
+        franchise_id = (request.POST.get('franchise_id') or request.POST.get('franchise') or '').strip()
         if franchise_id:
             new_franchise = Franchise.objects.filter(
                 Q(code=franchise_id) | Q(name=franchise_id) | Q(id=franchise_id if str(franchise_id).isdigit() else 0)
@@ -318,6 +318,9 @@ def school_edit(request, school_id=None):
             if new_franchise:
                 school.franchise = new_franchise
                 school.franchise_name_cache = new_franchise.name
+        elif 'franchise_id' in request.POST or 'franchise' in request.POST:
+            school.franchise = None
+            school.franchise_name_cache = "Direct Institutional"
 
         school.admin_name = (request.POST.get('admin_name') or request.POST.get('adminName', school.admin_name)).strip()
         school.admin_email = (request.POST.get('admin_email') or request.POST.get('adminEmail', school.admin_email)).strip()
@@ -438,9 +441,18 @@ def school_details(request, school_id=None):
     if not school:
         return redirect('/super-admin/schools/list.html')
 
+    students = Student.objects.filter(school=school).select_related('school').order_by('-pk')
+    calls = CallRecord.objects.filter(school=school)
     context = {
-        "school": school,
-        "monthly_minutes": f"{school.active_students * 65:,}m" if school else "0m",
+        'school': school, 'students': students,
+        'student_count': students.count(), 'active_student_count': students.filter(status='Active').count(),
+        'administrators': SchoolAdminProfile.objects.filter(school=school),
+        'devices': KioskDevice.objects.filter(school=school),
+        'subscriptions': CampusSubscription.objects.filter(school=school),
+        'school_transactions': FinancialTransaction.objects.filter(school=school).order_by('-created_at')[:100],
+        'call_count': calls.count(),
+        'calling_minutes': round((calls.aggregate(total=Sum('duration_seconds'))['total'] or 0) / 60, 1),
+        'recent_calls': calls.select_related('student').order_by('-start_time')[:50],
     }
     return render(request, 'super-admin/schools/details.html', context)
 
@@ -465,14 +477,29 @@ def calling_duration(request):
 
 
 def calling_schedules(request):
-    """Super Admin: Global & school calling schedule management."""
+    """Manage persisted global baselines and individual school overrides."""
+    from django.shortcuts import get_object_or_404
+    from django.contrib import messages
+    from .schedule_forms import ScheduleRuleForm, schedule_context
     schools = School.objects.all().order_by('name')
-    baseline_schedules = CallingScheduleRule.objects.filter(school__isnull=True).order_by('start_time')
-
-    context = {
-        "schools": schools,
-        "baseline_schedules": baseline_schedules,
-    }
+    school_id = request.GET.get('school') or request.POST.get('school')
+    school = get_object_or_404(School, pk=school_id) if school_id else None
+    rules = CallingScheduleRule.objects.filter(school=school) if school else CallingScheduleRule.objects.filter(school__isnull=True, franchise__isnull=True)
+    instance = get_object_or_404(rules, pk=request.POST.get('rule_id')) if request.method == 'POST' and request.POST.get('rule_id') else None
+    form = None
+    if request.method == 'POST':
+        if request.POST.get('action') == 'delete' and instance:
+            instance.delete()
+            messages.success(request, 'Calling window deleted.')
+            return redirect(request.get_full_path())
+        form = ScheduleRuleForm(request.POST, instance=instance)
+        if form.is_valid():
+            rule = form.save(commit=False)
+            rule.school = school
+            rule.save()
+            messages.success(request, 'Calling schedule saved and published.')
+            return redirect(request.get_full_path())
+    context = {'schools': schools, 'school': school, **schedule_context(school, form)}
     return render(request, 'super-admin/calling-schedules/index.html', context)
 
 
@@ -1453,9 +1480,9 @@ def reports_overview(request):
             "franchise": s.franchise.name if s.franchise else s.franchise_name_cache or "Unassigned",
             "adminName": s.admin_name,
             "adminEmail": s.admin_email,
-            "students": s.students.count() or s.enrolled_students,
+            "students": s.students.count(),
             "studentSeats": s.student_seats or 50,
-            "activeStudents": s.students.filter(status='Active').count() or s.active_students,
+            "activeStudents": s.students.filter(status='Active').count(),
             "subscriptionPlan": s.subscription_plan or "Enterprise Boarding",
             "subscriptionStatus": s.subscription_status or "Active",
             "status": s.status

@@ -238,13 +238,20 @@ class Student(models.Model):
         """Dynamic evaluation of student account validity status."""
         if not self.validity_expiry:
             return "Active"
-        today = timezone.now().date()
-        if today > self.validity_expiry:
-            diff_days = (today - self.validity_expiry).days
+        expiry = self.validity_expiry
+        if isinstance(expiry, str):
+            from datetime import datetime
+            try:
+                expiry = datetime.strptime(expiry[:10], "%Y-%m-%d").date()
+            except ValueError:
+                return "Active"
+        today = timezone.localdate()
+        if today > expiry:
+            diff_days = (today - expiry).days
             if diff_days <= 3:
                 return "Grace Period"
             return "Expired"
-        elif (self.validity_expiry - today).days <= 14:
+        elif (expiry - today).days <= 14:
             return "Expiring"
         return "Active"
 
@@ -456,6 +463,8 @@ class CallingScheduleRule(models.Model):
     ]
 
     school = models.ForeignKey(School, on_delete=models.CASCADE, null=True, blank=True, related_name='schedules', db_index=True)
+    franchise = models.ForeignKey(Franchise, on_delete=models.CASCADE, null=True, blank=True, related_name='schedules', db_index=True)
+    academic_class = models.ForeignKey('AcademicClass', on_delete=models.CASCADE, null=True, blank=True, related_name='schedules', db_index=True)
     name = models.CharField(max_length=128, help_text="e.g. Morning Window, Academic Quiet Hours, Evening Calling Window")
     days_of_week = models.CharField(max_length=64, default="MON,TUE,WED,THU,FRI,SAT,SUN", help_text="Comma-separated or day abbreviations")
     start_time = models.TimeField(help_text="Window start e.g. 17:30:00")

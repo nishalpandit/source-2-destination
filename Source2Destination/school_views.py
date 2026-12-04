@@ -37,6 +37,8 @@ def get_current_school(request):
             school = School.objects.filter(admin_email__iexact=request.user.email).first()
             if school:
                 return school
+        from django.core.exceptions import PermissionDenied
+        raise PermissionDenied('No school is assigned to this administrator.')
 
     query_code = (request.GET.get('school_code') or '').strip()
     if query_code:
@@ -117,7 +119,7 @@ def dashboard(request):
     day_map_completed = {}
     day_map_restricted = {}
     for r in calls_year:
-        st = r['start_time']
+        st = timezone.localtime(r['start_time'])
         d = st.date() if hasattr(st, 'date') else st
         if r['call_status'] == 'Completed':
             day_map_completed[d] = day_map_completed.get(d, 0) + 1
@@ -145,7 +147,7 @@ def dashboard(request):
         c_count = 0
         r_count = 0
         for r in calls_year:
-            st = r['start_time']
+            st = timezone.localtime(r['start_time'])
             if st.year == yr and st.month == mo:
                 if r['call_status'] == 'Completed':
                     c_count += 1
@@ -166,7 +168,7 @@ def dashboard(request):
         c_count = 0
         r_count = 0
         for r in calls_year:
-            st = r['start_time']
+            st = timezone.localtime(r['start_time'])
             if st.year == yr and st.month == mo:
                 if r['call_status'] == 'Completed':
                     c_count += 1
@@ -203,10 +205,6 @@ def dashboard(request):
     thirty_days_ago = today - timedelta(days=30)
     academic_classes = list(AcademicClass.objects.filter(school=school).order_by('name')) if school else []
     class_names = [c.name for c in academic_classes]
-    if not class_names and school:
-        class_names = list(
-            students_qs.exclude(class_name='').values_list('class_name', flat=True).distinct().order_by('class_name')
-        )
 
     class_usage_labels = []
     class_usage_minutes = []
@@ -263,37 +261,35 @@ def students_list(request):
     total_students = students_qs.count()
     active_students = students_qs.filter(status='Active').count()
 
-    students_data = [
-        {
-            "id": s.code,
-            "code": s.code,
-            "studentCode": s.calling_code,
-            "name": s.name,
-            "gender": s.gender,
-            "schoolId": s.school.code,
-            "school": s.school.name,
-            "className": s.class_name,
-            "section": s.section,
-            "hostelWing": s.hostel_wing or "Boarding Wing",
-            "guardianName": s.guardian_name,
-            "guardianRelation": s.guardian_relation,
-            "primaryPhone": s.primary_phone,
-            "remainingMinutes": s.remaining_minutes,
-            "dailyLimitMin": s.daily_limit_min,
-            "validityExpiry": s.validity_expiry.strftime("%Y-%m-%d") if s.validity_expiry else "2027-05-31",
-            "status": s.status
-        }
-        for s in students_qs
-    ]
+    from .student_data import directory_rows
+    students_data = directory_rows(students_qs.select_related('school'))
 
     context = {
         "school": school,
         "students": students_qs,
         "students_json": json.dumps(students_data),
+        "directory_students": students_data,
         "total_students": total_students,
         "active_students": active_students,
     }
     return render(request, 'school-admin/students/list.html', context)
+
+
+@transaction.atomic
+def _clamp_student_daily_limit(school, class_name, requested_limit):
+    """Ensure a student's daily limit never exceeds the Franchise/School/Class ceiling."""
+    global_rule = get_global_duration_rule()
+    if school:
+        _, campus_daily = CallingDurationEngine.campus_limits(school, global_rule)
+        class_rule = CallingDurationEngine.class_rule(school, class_name or '')
+        max_allowed = min(campus_daily, class_rule.daily_cumulative_limit) if class_rule else campus_daily
+    else:
+        max_allowed = global_rule.max_daily_student_cap
+    try:
+        val = int(requested_limit)
+    except (TypeError, ValueError):
+        val = max_allowed
+    return max(1, min(val, max_allowed)), max_allowed
 
 
 def student_add(request):
@@ -305,8 +301,17 @@ def student_add(request):
         if not name:
             return HttpResponseBadRequest("Student name is required.")
 
-        code = request.POST.get('code') or f"STU-{Student.objects.count() + 4001}"
-        calling_code = request.POST.get('studentCode') or f"S2D-{school.code[:3] if school else 'SCH'}-{Student.objects.count() + 8801}"
+        from uuid import uuid4
+        code = "STU-" + uuid4().hex[:12].upper()
+        calling_code = (request.POST.get('studentCode') or '').strip()
+        if not calling_code:
+            for _ in range(50):
+                cand = str(random.randint(1000, 9999))
+                if not Student.objects.filter(calling_code=cand).exists():
+                    calling_code = cand
+                    break
+            if not calling_code:
+                calling_code = str(random.randint(10000, 99999))
 
         validity_expiry = request.POST.get('validity_expiry') or request.POST.get('validityExpiry')
         if not validity_expiry:
@@ -315,6 +320,10 @@ def student_add(request):
         dob = request.POST.get('date_of_birth') or request.POST.get('dob')
         pin = (request.POST.get('pin') or '1234').strip()
 
+        class_name = request.POST.get('className') or request.POST.get('class_name', 'Grade 10')
+        requested_daily = request.POST.get('dailyLimitMin') or (school.daily_duration_cap if school else 15)
+        clamped_daily, _ = _clamp_student_daily_limit(school, class_name, requested_daily)
+
         stu = Student.objects.create(
             code=code,
             calling_code=calling_code,
@@ -322,7 +331,7 @@ def student_add(request):
             gender=request.POST.get('gender', 'Male'),
             date_of_birth=dob if dob else None,
             school=school,
-            class_name=request.POST.get('className') or request.POST.get('class_name', 'Grade 10'),
+            class_name=class_name,
             section=request.POST.get('section', 'Section A'),
             roll_number=request.POST.get('roll_number') or request.POST.get('rollNumber', ''),
             hostel_wing=request.POST.get('hostelWing') or request.POST.get('hostel_wing', 'North Wing'),
@@ -331,7 +340,7 @@ def student_add(request):
             primary_phone=request.POST.get('primaryPhone') or request.POST.get('primary_phone', ''),
             secondary_phone=request.POST.get('secondaryPhone') or request.POST.get('secondary_phone', ''),
             remaining_minutes=int(request.POST.get('remainingMinutes') or 120),
-            daily_limit_min=int(request.POST.get('dailyLimitMin') or (school.daily_duration_cap if school else 15)),
+            daily_limit_min=clamped_daily,
             wallet_balance=float(request.POST.get('wallet_balance') or 50.00),
             validity_expiry=validity_expiry,
             pin=pin,
@@ -342,7 +351,7 @@ def student_add(request):
         Guardian.objects.create(
             school=school,
             student=stu,
-            code=f"GRD-{Guardian.objects.count() + 501}",
+            code="GRD-" + uuid4().hex[:12].upper(),
             name=stu.guardian_name,
             relation=stu.guardian_relation,
             father_phone=stu.primary_phone,
@@ -377,6 +386,7 @@ def student_add(request):
         "classes": classes,
         "sections": sections,
         "devices": devices,
+        "default_validity_expiry": (timezone.localdate() + timedelta(days=365)).strftime("%Y-%m-%d"),
     }
     return render(request, 'school-admin/students/add.html', context)
 
@@ -431,16 +441,94 @@ def student_details(request):
         for r in recharges
     ]
 
+    assigned_device = KioskDevice.objects.filter(assigned_student=stu).select_related('assigned_warden').first() if stu else None
+
     context = {
         "student": stu,
         "guardians": guardians,
         "calls": calls,
         "recharges": recharges,
+        "assigned_device": assigned_device,
         "call_history_json": json.dumps(call_history_data),
         "recharges_json": json.dumps(recharges_data),
         "school": stu.school if stu else school,
     }
     return render(request, 'school-admin/students/details.html', context)
+
+
+def student_export_csv(request):
+    """School Admin: Download complete single-student dossier (profile, guardians, device, calls, recharges) as CSV."""
+    school = get_current_school(request)
+    student_id = (request.GET.get('id') or '').strip()
+    stu = Student.objects.filter(
+        Q(code=student_id) | Q(calling_code=student_id) | Q(id=student_id if student_id.isdigit() else 0),
+        school=school
+    ).select_related('school').first()
+    if not stu:
+        stu = Student.objects.filter(school=school).select_related('school').first()
+    if not stu:
+        return HttpResponseBadRequest("Student not found.")
+
+    response = HttpResponse(content_type='text/csv')
+    response['Content-Disposition'] = f'attachment; filename="student_{stu.code}_complete_data.csv"'
+    writer = csv.writer(response)
+
+    # 1. Student Profile
+    writer.writerow(['SECTION', 'STUDENT PROFILE'])
+    writer.writerow(['Student Code', 'Calling Code', 'Name', 'Class', 'Section', 'Hostel Wing', 'Status', 'Remaining Minutes', 'Daily Limit (Min)', 'Validity Start', 'Validity Expiry', 'Validity Status'])
+    writer.writerow([
+        stu.code, stu.calling_code, stu.name, stu.class_name, stu.section, stu.hostel_wing,
+        stu.status, stu.remaining_minutes, stu.daily_limit_min,
+        stu.validity_start.strftime("%Y-%m-%d") if stu.validity_start else '',
+        stu.validity_expiry.strftime("%Y-%m-%d") if stu.validity_expiry else '',
+        stu.validity_status,
+    ])
+    writer.writerow([])
+
+    # 2. Assigned Device & Warden
+    dev = KioskDevice.objects.filter(assigned_student=stu).select_related('assigned_warden').first()
+    writer.writerow(['SECTION', 'ASSIGNED DEVICE & SUPERVISING WARDEN'])
+    writer.writerow(['Device ID', 'Device Name', 'Status', 'Supervising Warden', 'Warden Code', 'Hostel Block'])
+    if dev:
+        writer.writerow([
+            dev.device_id, dev.name, dev.status,
+            dev.assigned_warden.name if dev.assigned_warden else 'Unassigned',
+            dev.assigned_warden.code if dev.assigned_warden else '',
+            dev.hostel_block,
+        ])
+    else:
+        writer.writerow(['No device assigned'])
+    writer.writerow([])
+
+    # 3. Authorized Guardians
+    writer.writerow(['SECTION', 'AUTHORIZED GUARDIANS'])
+    writer.writerow(['Guardian Code', 'Name', 'Relationship', 'Father/Primary Phone', 'Mother Phone', 'Emergency Phone', 'Email', 'Verification', 'Status'])
+    for g in stu.guardian_contacts.all():
+        writer.writerow([g.code, g.name, g.relation, g.father_phone, g.mother_phone, g.emergency_phone, g.email, g.verification, g.status])
+    writer.writerow([])
+
+    # 4. Calling History
+    writer.writerow(['SECTION', 'CALLING HISTORY'])
+    writer.writerow(['Call ID', 'Date/Time', 'Recipient', 'Dialed Number', 'Duration (Sec)', 'Minutes Deducted', 'Status', 'Device'])
+    for c in CallRecord.objects.filter(student=stu).order_by('-start_time'):
+        writer.writerow([
+            c.call_id,
+            timezone.localtime(c.start_time).strftime("%Y-%m-%d %H:%M") if c.start_time else '',
+            c.recipient_name, c.dialed_number, c.duration_seconds, c.minutes_deducted, c.call_status, c.device_id
+        ])
+    writer.writerow([])
+
+    # 5. Recharge History
+    writer.writerow(['SECTION', 'RECHARGE HISTORY'])
+    writer.writerow(['Recharge ID', 'Date/Time', 'Plan', 'Amount (INR)', 'Minutes Added', 'Validity Days Added', 'Payment Mode', 'Status'])
+    for r in StudentRecharge.objects.filter(student=stu).order_by('-created_at'):
+        writer.writerow([
+            r.recharge_id,
+            timezone.localtime(r.created_at).strftime("%Y-%m-%d %H:%M") if r.created_at else '',
+            r.plan_name_cache, r.amount, r.minutes_added, r.validity_days_added, r.payment_mode, r.status
+        ])
+
+    return response
 
 
 def student_edit(request):
@@ -479,7 +567,8 @@ def student_edit(request):
         if 'remainingMinutes' in request.POST:
             stu.remaining_minutes = int(request.POST['remainingMinutes'])
         if 'dailyLimitMin' in request.POST:
-            stu.daily_limit_min = int(request.POST['dailyLimitMin'])
+            clamped_daily, _ = _clamp_student_daily_limit(stu.school, stu.class_name, request.POST['dailyLimitMin'])
+            stu.daily_limit_min = clamped_daily
         if 'status' in request.POST:
             stu.status = request.POST['status']
         stu.save()
@@ -497,9 +586,11 @@ def student_edit(request):
 
         return redirect(f"/school-admin/students/details.html?id={stu.code}")
 
+    _, max_daily_limit = _clamp_student_daily_limit(stu.school if stu else school, stu.class_name if stu else '', 999)
     context = {
         "student": stu,
         "school": stu.school if stu else get_current_school(request),
+        "max_daily_limit": max_daily_limit,
     }
     return render(request, 'school-admin/students/edit.html', context)
 
@@ -586,7 +677,14 @@ def bulk_upload_students(request):
                 for item in valid_rows:
                     total_count = Student.objects.count() + imported_count + 1
                     s_code = f"STU-{total_count + 4000}"
-                    c_code = f"S2D-{school.code[:3] if school else 'SCH'}-{random.randint(1000, 9999)}"
+                    c_code = ""
+                    for _ in range(50):
+                        cand = str(random.randint(1000, 9999))
+                        if not Student.objects.filter(calling_code=cand).exists():
+                            c_code = cand
+                            break
+                    if not c_code:
+                        c_code = str(random.randint(10000, 99999))
 
                     stu = Student.objects.create(
                         school=school,
@@ -842,7 +940,7 @@ def guardians_list(request):
 
 
 def guardian_add(request):
-    """School Admin: Register & whitelist authorized parent/guardian numbers."""
+    """School Admin: Register & whitelist one or more authorized parent/guardian numbers."""
     school = get_current_school(request)
 
     if request.method == "POST":
@@ -851,32 +949,79 @@ def guardian_add(request):
         if not student:
             student = Student.objects.filter(school=school).first()
 
-        name = (request.POST.get('name') or '').strip()
-        relation = request.POST.get('relation', 'Father')
-        father_phone = (request.POST.get('fatherPhone') or request.POST.get('father_phone') or '').strip()
-        mother_phone = (request.POST.get('motherPhone') or request.POST.get('mother_phone') or '').strip()
-        emergency_phone = (request.POST.get('emergencyPhone') or request.POST.get('emergency_phone') or '').strip()
-        email = (request.POST.get('email') or '').strip()
-        verification = request.POST.get('verification', 'KYC Verified (School Admission File)')
+        names = request.POST.getlist('guardian_name[]')
+        relations = request.POST.getlist('guardian_relation[]')
+        phones = request.POST.getlist('guardian_phone[]')
+        emergency_phones = request.POST.getlist('guardian_emergency_phone[]')
+        emails = request.POST.getlist('guardian_email[]')
+        verifications = request.POST.getlist('guardian_verification[]')
 
-        code = f"GRD-{Guardian.objects.count() + 501}"
-        active_numbers = [p for p in [father_phone, mother_phone, emergency_phone] if p and p != 'N/A']
-        whitelist_label = f"Authorized ({len(active_numbers)} Number{'s' if len(active_numbers) != 1 else ''})"
+        def _next_guardian_code():
+            existing_nums = []
+            for c in Guardian.objects.values_list('code', flat=True):
+                if c and '-' in c and c.split('-')[-1].isdigit():
+                    existing_nums.append(int(c.split('-')[-1]))
+            next_num = max(existing_nums, default=500) + 1
+            return f"GRD-{next_num}"
 
-        Guardian.objects.create(
-            school=student.school if student else school,
-            student=student,
-            code=code,
-            name=name,
-            relation=relation,
-            father_phone=father_phone,
-            mother_phone=mother_phone,
-            emergency_phone=emergency_phone,
-            email=email,
-            verification=verification,
-            whitelist_status=whitelist_label,
-            status='Active'
-        )
+        if names:
+            for idx, raw_name in enumerate(names):
+                g_name = (raw_name or '').strip()
+                g_rel = (relations[idx] if idx < len(relations) else 'Father').strip() or 'Father'
+                g_phone = (phones[idx] if idx < len(phones) else '').strip()
+                g_emerg = (emergency_phones[idx] if idx < len(emergency_phones) else '').strip()
+                g_email = (emails[idx] if idx < len(emails) else '').strip()
+                g_verif = (verifications[idx] if idx < len(verifications) else 'KYC Verified (School Admission File)').strip()
+
+                if not g_name and not g_phone:
+                    continue
+
+                father_phone = g_phone if g_rel != 'Mother' else ''
+                mother_phone = g_phone if g_rel == 'Mother' else ''
+                active_numbers = [p for p in [father_phone, mother_phone, g_emerg] if p and p != 'N/A']
+                whitelist_label = f"Authorized ({len(active_numbers)} Number{'s' if len(active_numbers) != 1 else ''})"
+
+                Guardian.objects.create(
+                    school=student.school if student else school,
+                    student=student,
+                    code=_next_guardian_code(),
+                    name=g_name,
+                    relation=g_rel,
+                    father_phone=father_phone,
+                    mother_phone=mother_phone,
+                    emergency_phone=g_emerg,
+                    email=g_email,
+                    verification=g_verif,
+                    whitelist_status=whitelist_label,
+                    status='Active'
+                )
+        else:
+            name = (request.POST.get('name') or '').strip()
+            relation = request.POST.get('relation', 'Father')
+            father_phone = (request.POST.get('fatherPhone') or request.POST.get('father_phone') or '').strip()
+            mother_phone = (request.POST.get('motherPhone') or request.POST.get('mother_phone') or '').strip()
+            emergency_phone = (request.POST.get('emergencyPhone') or request.POST.get('emergency_phone') or '').strip()
+            email = (request.POST.get('email') or '').strip()
+            verification = request.POST.get('verification', 'KYC Verified (School Admission File)')
+
+            active_numbers = [p for p in [father_phone, mother_phone, emergency_phone] if p and p != 'N/A']
+            whitelist_label = f"Authorized ({len(active_numbers)} Number{'s' if len(active_numbers) != 1 else ''})"
+
+            Guardian.objects.create(
+                school=student.school if student else school,
+                student=student,
+                code=_next_guardian_code(),
+                name=name,
+                relation=relation,
+                father_phone=father_phone,
+                mother_phone=mother_phone,
+                emergency_phone=emergency_phone,
+                email=email,
+                verification=verification,
+                whitelist_status=whitelist_label,
+                status='Active'
+            )
+
         return redirect('/school-admin/guardians/list.html')
 
     students = Student.objects.filter(school=school).order_by('name')
@@ -1013,16 +1158,18 @@ def student_codes(request):
                 student.code_status = 'Active'
                 student.save(update_fields=['code_status'])
             else:
-                campus_tag = "OAK"
-                if school and school.name:
-                    words = [w for w in school.name.split() if w.upper() not in ['ACADEMY', 'SCHOOL', 'COLLEGIATE', 'CAMPUS', 'HOSTEL', 'RESIDENTIAL']]
-                    if words:
-                        campus_tag = words[0][:3].upper()
-
-                while True:
-                    candidate_code = f"S2D-{campus_tag}-{random.randint(1000, 9999)}"
-                    if not Student.objects.filter(calling_code=candidate_code).exists():
+                candidate_code = ""
+                for _ in range(50):
+                    cand = str(random.randint(1000, 9999))
+                    if not Student.objects.filter(calling_code=cand).exists():
+                        candidate_code = cand
                         break
+                if not candidate_code:
+                    while True:
+                        cand = str(random.randint(10000, 99999))
+                        if not Student.objects.filter(calling_code=cand).exists():
+                            candidate_code = cand
+                            break
 
                 student.calling_code = candidate_code
                 student.pin_policy = pin_policy
@@ -1137,6 +1284,7 @@ def student_status(request):
         updated_count = 0
         last_student_name = ""
         last_prev_status = ""
+        created_logs = []
 
         if target_ids and new_status in ['Active', 'Inactive', 'Suspended']:
             with transaction.atomic():
@@ -1154,7 +1302,7 @@ def student_status(request):
                             s.code_status = 'Active'
                         s.save(update_fields=['status', 'code_status'])
 
-                        StudentStatusLog.objects.create(
+                        log_obj = StudentStatusLog.objects.create(
                             student=s,
                             school=school,
                             previous_status=prev,
@@ -1162,6 +1310,16 @@ def student_status(request):
                             reason=reason,
                             authorized_by=authorized_by
                         )
+                        created_logs.append({
+                            "timestamp": timezone.localtime(log_obj.timestamp).strftime("%Y-%m-%d %H:%M"),
+                            "studentCode": s.code,
+                            "studentName": s.name,
+                            "callingCode": s.calling_code,
+                            "previousStatus": prev,
+                            "newStatus": new_status,
+                            "reason": reason,
+                            "authorizedBy": authorized_by,
+                        })
                         updated_count += 1
                         last_student_name = s.name
                         last_prev_status = prev
@@ -1182,6 +1340,7 @@ def student_status(request):
                 "message": status_message or "Account status updated in database.",
                 "updated_count": updated_count,
                 "new_status": new_status,
+                "new_logs": created_logs,
                 "active_count": Student.objects.filter(school=school, status='Active').count(),
                 "inactive_count": Student.objects.filter(school=school, status='Inactive').count(),
                 "suspended_count": Student.objects.filter(school=school, status='Suspended').count()
@@ -1227,100 +1386,138 @@ def student_status(request):
 
 
 # --- 8. CALLING DURATION RULES & LIMITS ---
+@transaction.atomic
 def calling_duration(request):
-    """School Admin: Configure campus, wing, and class calling duration limits."""
+    """Manage the school default and class-specific calling limits."""
+    from django import forms
+    from django.contrib import messages
+    from django.urls import reverse
+
     school = get_current_school(request)
+    if request.method == 'POST':
+        # Serialize updates for the school and its class rules.
+        school = School.objects.select_for_update().get(pk=school.pk)
     global_rule = get_global_duration_rule()
+    campus_per_call, campus_daily = CallingDurationEngine.campus_limits(school, global_rule)
+    classes = list(AcademicClass.objects.filter(school=school, status='Active'))
+    classes_by_id = {str(academic_class.pk): academic_class for academic_class in classes}
+    scope = request.POST.get('scope') if request.method == 'POST' else request.GET.get('scope', '')
+    selected_class = classes_by_id.get(scope)
+    if scope not in ('', None, CallingDurationEngine.SCHOOL_SCOPE) and selected_class is None:
+        raise Http404('Class is unavailable for this school.')
 
-    if request.method == "POST":
-        scope = request.POST.get('scope', 'School-Wide Default')
-        max_call = min(global_rule.hard_max_call_duration, int(request.POST.get('max_call', 15)))
-        daily_limit = min(global_rule.max_daily_student_cap, int(request.POST.get('daily_limit', 15)))
+    is_franchise_managed = bool(school and school.franchise_id)
+    can_edit = (not is_franchise_managed) or (selected_class is not None)
 
-        rule, _ = CampusDurationRule.objects.get_or_create(school=school, scope=scope)
-        rule.max_call_duration = max_call
-        rule.daily_cumulative_limit = daily_limit
-        rule.save()
+    rule = CallingDurationEngine.class_rule(school, selected_class.name) if selected_class else None
+    max_call = campus_per_call
+    daily_limit = campus_daily
+    if rule:
+        daily_limit = min(daily_limit, rule.daily_cumulative_limit)
+        max_call = min(max_call, rule.max_call_duration, daily_limit)
+    call_ceiling = campus_per_call if (selected_class or is_franchise_managed) else global_rule.hard_max_call_duration
+    daily_ceiling = campus_daily if (selected_class or is_franchise_managed) else global_rule.max_daily_student_cap
 
-        if scope == 'School-Wide Default':
-            school.daily_duration_cap = daily_limit
-            school.save(update_fields=['daily_duration_cap'])
+    class DurationForm(forms.Form):
+        max_call = forms.IntegerField(min_value=1, max_value=call_ceiling, label='Per-call limit')
+        daily_limit = forms.IntegerField(min_value=1, max_value=daily_ceiling, label='Daily cumulative limit')
 
-        return redirect('/school-admin/calling-duration/index.html')
+        def clean(self):
+            data = super().clean()
+            if 'max_call' in data and 'daily_limit' in data and data['max_call'] > data['daily_limit']:
+                self.add_error('max_call', 'The per-call limit must fit within the daily limit.')
+            return data
 
-    standard_rule = CampusDurationRule.objects.filter(school=school, scope="School-Wide Default").first()
-    junior_rule = CampusDurationRule.objects.filter(school=school, scope="Grades 7–8 (Junior Wing)").first()
+    form = DurationForm(request.POST if request.method == 'POST' else None,
+                        initial={'max_call': max_call, 'daily_limit': daily_limit})
+    for field in form.fields.values():
+        field.widget.attrs.update({'class': 's2d-input', 'style': 'max-width: 120px'})
+        if not can_edit:
+            field.widget.attrs['disabled'] = 'disabled'
+
+    if request.method == 'POST':
+        if not can_edit:
+            messages.error(request, 'School-wide call time limits are controlled by your Franchise Partner. Select a specific class to set a lower limit.')
+            return redirect(reverse('source2destination:school_admin_calling_duration'))
+        if form.is_valid():
+            rules = CampusDurationRule.objects.filter(school=school, academic_class=selected_class)
+            if selected_class is None:
+                rules = rules.filter(scope=CallingDurationEngine.SCHOOL_SCOPE)
+            saved_rule = rules.order_by('pk').first() or CampusDurationRule(school=school, academic_class=selected_class)
+            saved_rule.scope = f'Class: {selected_class.name}' if selected_class else CallingDurationEngine.SCHOOL_SCOPE
+            saved_rule.max_call_duration = form.cleaned_data['max_call']
+            saved_rule.daily_cumulative_limit = form.cleaned_data['daily_limit']
+            saved_rule.save()
+            if selected_class is None:
+                school.daily_duration_cap = saved_rule.daily_cumulative_limit
+                school.save(update_fields=['daily_duration_cap'])
+            messages.success(request, 'Calling duration limits saved.')
+            url = reverse('source2destination:school_admin_calling_duration')
+            return redirect(f'{url}?scope={selected_class.pk}' if selected_class else url)
 
     context = {
-        "school": school,
-        "global_rule": global_rule,
-        "standard_cap": standard_rule.max_call_duration if standard_rule else (school.daily_duration_cap if school else 15),
-        "junior_cap": junior_rule.max_call_duration if junior_rule else 10,
+        'school': school, 'is_franchise_managed': is_franchise_managed, 'can_edit': can_edit,
+        'global_rule': global_rule, 'standard_cap': campus_per_call, 'campus_daily': campus_daily,
+        'classes': classes, 'selected_class': selected_class, 'class_rule': rule,
+        'selected_max_call': max_call, 'selected_daily': daily_limit,
+        'call_ceiling': call_ceiling, 'daily_ceiling': daily_ceiling, 'form': form,
     }
     return render(request, 'school-admin/calling-duration/index.html', context)
 
 
 # --- 9. CALLING SCHEDULES & EXCEPTION WINDOWS ---
 def calling_schedules(request):
-    """School Admin: School, class, and student-wise calling schedules and exception windows."""
-    school = get_current_school(request)
-
-    if request.method == "POST":
+    """Manage calling windows only for the authenticated administrator's school."""
+    from django.shortcuts import get_object_or_404
+    from django.core.exceptions import PermissionDenied
+    from django.contrib import messages
+    from .schedule_forms import ScheduleRuleForm, schedule_context
+    profile = SchoolAdminProfile.objects.filter(user=request.user, status='Active').select_related('school').first()
+    school = profile.school if profile else None
+    if school is None and request.user.email:
+        school = School.objects.filter(admin_email__iexact=request.user.email).first()
+    if school is None:
+        raise PermissionDenied('No school is assigned to this administrator.')
+    rules = CallingScheduleRule.objects.filter(school=school)
+    form = None
+    error = ''
+    if request.method == 'POST':
         action = request.POST.get('action')
-        if action == 'publish_schedule':
-            # update calling schedule rules
-            rule, _ = CallingScheduleRule.objects.get_or_create(
-                school=school,
-                scope="School-Wide Standard",
-                defaults={"allowed_window": "07:00 – 08:00, 17:30 – 21:00", "status": "Active"}
-            )
-            rule.status = 'Active'
-            rule.save()
-            return redirect('/school-admin/calling-schedules/index.html')
-
-        student_id = request.POST.get('student_id')
-        allowed_window = request.POST.get('allowed_window', '06:30 – 07:15').strip()
-        valid_until = request.POST.get('valid_until')
-
-        student = Student.objects.filter(
-            Q(code=student_id) | Q(calling_code=student_id) | Q(id=student_id if str(student_id).isdigit() else 0),
-            school=school
-        ).first()
-
-        if student and allowed_window and valid_until:
-            StudentScheduleException.objects.create(
-                student=student,
-                allowed_window=allowed_window,
-                valid_until=valid_until,
-                reason="International timezone guardian calling exemption"
-            )
-        return redirect('/school-admin/calling-schedules/index.html')
-
-    students = Student.objects.filter(school=school).order_by('name')
-    classes = AcademicClass.objects.filter(school=school).order_by('name')
-    exceptions = StudentScheduleException.objects.filter(student__school=school).select_related('student')
-
-    classes_data = [
-        {
-            "id": c.code,
-            "className": c.name,
-            "supervisor": c.supervisor,
-            "sectionsCount": c.sections.filter(status='Active').count(),
-            "studentsCount": Student.objects.filter(school=school, class_name__iexact=c.name).count(),
-            "defaultDailyMinutes": c.default_daily_minutes,
-            "scheduleGroup": c.schedule_group,
-            "status": c.status
-        }
-        for c in classes
-    ]
-
-    context = {
-        "school": school,
-        "students": students,
-        "classes": classes,
-        "classes_json": json.dumps(classes_data),
-        "exceptions": exceptions,
-    }
+        if action == 'exception':
+            from django.utils.dateparse import parse_date, parse_time
+            student = get_object_or_404(Student, school=school, pk=request.POST.get('student_id'))
+            try:
+                until = parse_date(request.POST.get('valid_until', ''))
+                start = parse_time(request.POST.get('start_time', ''))
+                end = parse_time(request.POST.get('end_time', ''))
+            except ValueError:
+                until = start = end = None
+            if until and until >= timezone.localdate() and start and end and start < end:
+                StudentScheduleException.objects.create(student=student, allowed_window=f'{start:%H:%M}-{end:%H:%M}', valid_until=until,
+                                                        reason=request.POST.get('reason', '').strip()[:255])
+                messages.success(request, 'Student exception saved.')
+                return redirect(request.path)
+            error = 'Enter a valid future expiry and an end time after the start time.'
+        elif action == 'delete_exception':
+            get_object_or_404(StudentScheduleException, pk=request.POST.get('exception_id'), student__school=school).delete()
+            return redirect(request.path)
+        else:
+            instance = get_object_or_404(rules, pk=request.POST.get('rule_id')) if request.POST.get('rule_id') else None
+            if action == 'delete' and instance:
+                instance.delete()
+                messages.success(request, 'Calling window deleted.')
+                return redirect(request.path)
+            form = ScheduleRuleForm(request.POST, instance=instance, school=school)
+            if form.is_valid():
+                rule = form.save(commit=False)
+                rule.school = school
+                rule.franchise = school.franchise
+                rule.save()
+                messages.success(request, 'Calling schedule saved and published.')
+                return redirect(request.path)
+    context = {'school': school, 'students': Student.objects.filter(school=school).order_by('name'),
+               'exceptions': StudentScheduleException.objects.filter(student__school=school).select_related('student'),
+               'exception_error': error, **schedule_context(school, form)}
     return render(request, 'school-admin/calling-schedules/index.html', context)
 
 
@@ -1346,14 +1543,18 @@ def validity_overview(request):
             ).first()
 
             if student:
-                current_expiry = student.validity_expiry or timezone.now().date()
+                today = timezone.localdate()
+                current_expiry = student.validity_expiry if (student.validity_expiry and student.validity_expiry >= today) else today
                 student.validity_expiry = current_expiry + timedelta(days=days)
-                student.validity_status = 'Active'
-                student.save()
+                if student.status == 'Suspended':
+                    student.status = 'Active'
+                if student.code_status == 'Suspended':
+                    student.code_status = 'Active'
+                student.save(update_fields=['validity_expiry', 'status', 'code_status'])
 
                 ValidityExtensionLog.objects.create(
                     school=school,
-                    student=student,
+                    target_type=f"Student {student.code}",
                     days_extended=days,
                     reason=reason
                 )

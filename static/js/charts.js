@@ -552,15 +552,11 @@
           restricted = live.restricted || [];
         }
 
-        const hasData = cats.length > 0 && (completed.some(v => v > 0) || restricted.some(v => v > 0));
-        if (!hasData) {
-          return Object.assign(baseChartOptions('bar', 270), { series: [{ name: '', data: [] }], xaxis: { categories: [] } });
-        }
-
         const isDense = cats.length > 15;
 
         return Object.assign(baseChartOptions('bar', 270), {
           colors: [PALETTE.indigo, PALETTE.rose],
+          yaxis: { min: 0, forceNiceScale: true, decimalsInFloat: 0, max: Math.max(1, ...completed, ...restricted), labels: { formatter: (v) => Number.isInteger(v) ? String(v) : '' } },
           plotOptions: {
             bar: {
               horizontal: false,
@@ -675,14 +671,14 @@
         const live = window.S2D_SCHOOL_CHARTS && window.S2D_SCHOOL_CHARTS.classUsage;
         const cats = (live && Array.isArray(live.labels)) ? live.labels : [];
         const mins = (live && Array.isArray(live.minutes)) ? live.minutes : [];
-        if (!cats.length || !mins.length || !mins.some(v => v > 0)) {
-          return Object.assign(baseChartOptions('bar', 260), { series: [{ name: '', data: [] }], xaxis: { categories: [] } });
+        if (!cats.length || !mins.length) {
+          return Object.assign(baseChartOptions('bar', 260), { series: [], grid: { show: false }, xaxis: { categories: [], labels: { show: false }, axisBorder: { show: false }, axisTicks: { show: false } }, yaxis: { show: false }, noData: { text: 'No class usage yet. Calling activity will appear here.', style: { color: '#94A3B8', fontSize: '12px' } } });
         }
         return Object.assign(baseChartOptions('bar', 260), {
           colors: [PALETTE.teal],
           plotOptions: { bar: { borderRadius: 5, horizontal: true, barHeight: '55%' } },
           series: [{ name: 'Calling Minutes (30d)', data: mins }],
-          xaxis: { categories: cats, axisBorder: { show: false }, axisTicks: { show: false }, labels: { style: { colors: '#64748B', fontSize: '11.5px', fontFamily: BASE_FONT } } },
+          xaxis: { categories: cats, min: 0, max: Math.max(1, ...mins), axisBorder: { show: false }, axisTicks: { show: false }, labels: { style: { colors: '#64748B', fontSize: '11.5px', fontFamily: BASE_FONT } } },
           tooltip: { y: { formatter: (v) => v + ' mins' } }
         });
       }

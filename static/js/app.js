@@ -650,17 +650,21 @@
         };
       },
 
-      /* --- SCHOOL ADMIN TABLES (SCOPED TO OAKRIDGE SCH-1001 OR CURRENT SCHOOL) --- */
+      /* --- SCHOOL ADMIN TABLES (SCOPED TO CURRENT SCHOOL FROM SERVER) --- */
       'sch-students-table': () => {
         const urlParams = new URLSearchParams(window.location.search);
-        const schoolCode = urlParams.get('id') || urlParams.get('school_code') || 'SCH-1001';
+        const paramCode = urlParams.get('id') || urlParams.get('school_code');
+        const rows = D.students; // The server already limits this dataset to the authorized school.
+        const classOpts = Array.from(new Set(rows.map((s) => s.className).filter(Boolean))).sort();
+        const sectionOpts = Array.from(new Set(rows.map((s) => s.section).filter(Boolean))).sort();
+        const schoolCode = paramCode || (rows[0] && rows[0].schoolId) || 'school';
         return {
-          data: D.students.filter((s) => s.schoolId === schoolCode),
+          data: rows,
           searchPlaceholder: 'Search student name, calling code, room, or guardian...',
           filters: [
-            { key: 'className', label: 'Class', options: ['Grade 7', 'Grade 8', 'Grade 9', 'Grade 10', 'Grade 11', 'Grade 12'] },
-            { key: 'section', label: 'Section', options: ['Section A', 'Section B', 'Section C'] },
-            { key: 'status', label: 'Account', options: ['Active', 'Inactive'] }
+            { key: 'className', label: 'Class', options: classOpts },
+            { key: 'section', label: 'Section', options: sectionOpts },
+            { key: 'status', label: 'Account', options: ['Active', 'Inactive', 'Suspended'] }
           ],
           exportFilename: `${schoolCode}-students.csv`,
           columns: [

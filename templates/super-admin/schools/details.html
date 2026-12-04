@@ -38,11 +38,11 @@
         <!-- 7 Mandatory Tabs from Section 5.2 -->
         <div class="s2d-tabs" data-s2d-tabs="school-detail-tabs" role="tablist">
           <button type="button" class="s2d-tab-btn active" data-tab-target="tab-overview">Overview</button>
-          <button type="button" class="s2d-tab-btn" data-tab-target="tab-students">Students ({{ school.enrolled_students }})</button>
-          <button type="button" class="s2d-tab-btn" data-tab-target="tab-admins">Administrators (1)</button>
+          <button type="button" class="s2d-tab-btn" data-tab-target="tab-students">Students ({{ student_count }})</button>
+          <button type="button" class="s2d-tab-btn" data-tab-target="tab-admins">Administrators ({{ administrators|length }})</button>
           <button type="button" class="s2d-tab-btn" data-tab-target="tab-subscription">Subscription</button>
           <button type="button" class="s2d-tab-btn" data-tab-target="tab-usage">Calling Usage</button>
-          <button type="button" class="s2d-tab-btn" data-tab-target="tab-devices">Devices ({{ school.device_count }})</button>
+          <button type="button" class="s2d-tab-btn" data-tab-target="tab-devices">Devices ({{ devices|length }})</button>
           <button type="button" class="s2d-tab-btn" data-tab-target="tab-transactions">Transactions</button>
         </div>
 
@@ -50,21 +50,21 @@
           <!-- Tab 1: Overview -->
           <div class="s2d-tab-panel active" id="tab-overview">
             <div class="row g-3 mb-4">
-              <div class="col-6 col-lg-3"><div class="kpi-card"><div class="kpi-label">Active Students</div><div class="kpi-value mt-2">{{ school.active_students }} <span class="text-secondary-s2d" style="font-size:0.9rem;">/ {{ school.enrolled_students }}</span></div></div></div>
+              <div class="col-6 col-lg-3"><div class="kpi-card"><div class="kpi-label">Active Students</div><div class="kpi-value mt-2">{{ active_student_count }} <span class="text-secondary-s2d" style="font-size:0.9rem;">/ {{ student_count }}</span></div></div></div>
               <div class="col-6 col-lg-3"><div class="kpi-card"><div class="kpi-label">Daily Call Cap</div><div class="kpi-value mt-2">{{ school.daily_duration_cap }} mins/day</div></div></div>
-              <div class="col-6 col-lg-3"><div class="kpi-card"><div class="kpi-label">Enrolled AE Kiosks</div><div class="kpi-value mt-2">{{ school.device_count }}</div></div></div>
+              <div class="col-6 col-lg-3"><div class="kpi-card"><div class="kpi-label">Enrolled AE Kiosks</div><div class="kpi-value mt-2">{{ devices|length }}</div></div></div>
               <div class="col-6 col-lg-3"><div class="kpi-card"><div class="kpi-label">Subscription Status</div><div class="mt-2"><span class="s2d-badge {% if school.subscription_status == 'Active' %}s2d-badge-success{% elif school.subscription_status == 'Expiring' %}s2d-badge-warning{% else %}s2d-badge-danger{% endif %}">{{ school.subscription_status }} · {{ school.subscription_plan }}</span></div></div></div>
             </div>
             <div class="s2d-card">
               <div class="s2d-card-header"><h3 class="s2d-card-title">Institutional Metadata &amp; Governance</h3></div>
               <div class="s2d-card-body">
                 <div class="kv-grid">
-                  <div><div class="kv-item-label">Tenant Identifier</div><div class="kv-item-value mono-code" data-bind-field="id">{{ school.code }}</div></div>
-                  <div><div class="kv-item-label">Campus Name</div><div class="kv-item-value" data-bind-field="name">{{ school.name }}</div></div>
-                  <div><div class="kv-item-label">Franchise Partner</div><div class="kv-item-value" data-bind-field="franchise">{{ school.franchise.name|default:school.franchise_name_cache }}</div></div>
-                  <div><div class="kv-item-label">Primary Admin</div><div class="kv-item-value" data-bind-field="adminName">{{ school.admin_name }}</div></div>
-                  <div><div class="kv-item-label">Official Email</div><div class="kv-item-value" data-bind-field="adminEmail">{{ school.admin_email }}</div></div>
-                  <div><div class="kv-item-label">Campus Telephone</div><div class="kv-item-value mono-code" data-bind-field="phone">{{ school.admin_phone }}</div></div>
+                  <div><div class="kv-item-label">Tenant Identifier</div><div class="kv-item-value mono-code">{{ school.code }}</div></div>
+                  <div><div class="kv-item-label">Campus Name</div><div class="kv-item-value">{{ school.name }}</div></div>
+                  <div><div class="kv-item-label">Franchise Partner</div><div class="kv-item-value">{{ school.franchise.name|default:school.franchise_name_cache }}</div></div>
+                  <div><div class="kv-item-label">Primary Admin</div><div class="kv-item-value">{{ school.admin_name }}</div></div>
+                  <div><div class="kv-item-label">Official Email</div><div class="kv-item-value">{{ school.admin_email }}</div></div>
+                  <div><div class="kv-item-label">Campus Telephone</div><div class="kv-item-value mono-code">{{ school.admin_phone }}</div></div>
                   <div><div class="kv-item-label">Default Per-Call Limit</div><div class="kv-item-value">{{ school.daily_duration_cap }} Minutes / Day</div></div>
                   <div><div class="kv-item-label">Allowed Schedule Window</div><div class="kv-item-value">{{ school.allowed_calling_days }} ({{ school.calling_window_start|time:"H:i" }}–{{ school.calling_window_end|time:"H:i" }})</div></div>
                 </div>
@@ -74,7 +74,7 @@
 
           <!-- Tab 2: Students -->
           <div class="s2d-tab-panel" id="tab-students">
-            <div data-s2d-table="sch-students-table"></div>
+            <div class="s2d-card"><div class="s2d-table-wrap"><table class="s2d-table"><thead><tr><th>Student</th><th>Calling code</th><th>Class / Section</th><th>Guardian</th><th>Status</th></tr></thead><tbody>{% for student in students %}<tr><td>{{ student.name }}</td><td>{{ student.calling_code }}</td><td>{{ student.class_name }} / {{ student.section }}</td><td>{{ student.guardian_name }}</td><td>{{ student.status }}</td></tr>{% empty %}<tr><td colspan="5">No students enrolled in this school.</td></tr>{% endfor %}</tbody></table></div></div>
           </div>
 
           <!-- Tab 3: Administrators -->
@@ -87,62 +87,18 @@
               <div class="s2d-table-wrap">
                 <table class="s2d-table">
                   <thead><tr><th>Name</th><th>Email</th><th>Designation</th><th>MFA</th><th>Status</th></tr></thead>
-                  <tbody>
-                    <tr>
-                      <td class="cell-primary">{{ school.admin_name }}</td>
-                      <td>{{ school.admin_email }}</td>
-                      <td>Principal &amp; Primary Admin</td>
-                      <td><span class="s2d-badge s2d-badge-success">Enabled</span></td>
-                      <td><span class="s2d-badge s2d-badge-success">{{ school.status }}</span></td>
-                    </tr>
-                    {% if school.secondary_contact_name %}
-                    <tr>
-                      <td class="cell-primary">{{ school.secondary_contact_name }}</td>
-                      <td>{{ school.secondary_contact_email }}</td>
-                      <td>Hostel Operations In-charge</td>
-                      <td><span class="s2d-badge s2d-badge-success">Enabled</span></td>
-                      <td><span class="s2d-badge s2d-badge-success">Active</span></td>
-                    </tr>
-                    {% endif %}
-                  </tbody>
+<tbody>{% for admin in administrators %}<tr><td>{{ admin.name }}</td><td>{{ admin.email }}</td><td>{{ admin.designation }}</td><td>{{ admin.mfa_enforced|yesno:'Enabled,Disabled' }}</td><td>{{ admin.status }}</td></tr>{% empty %}<tr><td colspan="5">No administrators assigned.</td></tr>{% endfor %}</tbody>
                 </table>
               </div>
             </div>
           </div>
 
           <!-- Tab 4: Subscription -->
-          <div class="s2d-tab-panel" id="tab-subscription">
-            <div class="s2d-card">
-              <div class="s2d-card-header"><h3 class="s2d-card-title">Active Subscription Contract (SUB-9001)</h3><a href="../subscriptions/create.html?id=SUB-9001" class="btn-s2d btn-s2d-secondary btn-sm-s2d">Modify Plan</a></div>
-              <div class="s2d-card-body">
-                <div class="kv-grid mb-3">
-                  <div><div class="kv-item-label">Plan Tier</div><div class="kv-item-value">Enterprise Boarding Annual</div></div>
-                  <div><div class="kv-item-label">Annual Contract Value</div><div class="kv-item-value mono-code">₹8,40,000.00 / year</div></div>
-                  <div><div class="kv-item-label">Student Seat Utilization</div><div class="kv-item-value">684 / 750 seats (91.2%)</div></div>
-                  <div><div class="kv-item-label">Renewal Date</div><div class="kv-item-value mono-code">2027-08-15 (Auto-Renew)</div></div>
-                </div>
-                <div class="s2d-progress"><div class="s2d-progress-bar" style="width:91.2%;"></div></div>
-              </div>
-            </div>
-          </div>
+          <div class="s2d-tab-panel" id="tab-subscription"><div class="s2d-card"><div class="s2d-card-body"><h3 class="s2d-card-title">Subscription contracts</h3>{% for sub in subscriptions %}<div class="kv-grid mt-3"><div><div class="kv-item-label">Contract</div><div>{{ sub.subscription_id }}</div></div><div><div class="kv-item-label">Plan</div><div>{{ sub.plan_name }}</div></div><div><div class="kv-item-label">Contract value</div><div>{{ sub.contract_value }}</div></div><div><div class="kv-item-label">Seats used</div><div>{{ student_count }} / {{ sub.student_seats }}</div></div><div><div class="kv-item-label">Expiry</div><div>{{ sub.expiry_date }}</div></div><div><div class="kv-item-label">Status</div><div>{{ sub.status }}</div></div></div>{% empty %}<p>No subscription contracts recorded.</p>{% endfor %}</div></div></div>
+          <div class="s2d-tab-panel" id="tab-usage"><div class="s2d-card"><div class="s2d-card-body"><h3 class="s2d-card-title">Calling usage</h3><p>{{ call_count }} calls &middot; {{ calling_minutes }} minutes</p></div><div class="s2d-table-wrap"><table class="s2d-table"><thead><tr><th>Student</th><th>Started</th><th>Duration (seconds)</th><th>Status</th></tr></thead><tbody>{% for call in recent_calls %}<tr><td>{{ call.student.name }}</td><td>{{ call.start_time }}</td><td>{{ call.duration_seconds }}</td><td>{{ call.call_status }}</td></tr>{% empty %}<tr><td colspan="4">No calls recorded for this school.</td></tr>{% endfor %}</tbody></table></div></div></div>
+          <div class="s2d-tab-panel" id="tab-devices"><div class="s2d-card"><div class="s2d-table-wrap"><table class="s2d-table"><thead><tr><th>Device ID</th><th>Name</th><th>Hostel block</th><th>Status</th></tr></thead><tbody>{% for device in devices %}<tr><td>{{ device.device_id }}</td><td>{{ device.name }}</td><td>{{ device.hostel_block }}</td><td>{{ device.status }}</td></tr>{% empty %}<tr><td colspan="4">No devices registered for this school.</td></tr>{% endfor %}</tbody></table></div></div></div>
+          <div class="s2d-tab-panel" id="tab-transactions"><div class="s2d-card"><div class="s2d-table-wrap"><table class="s2d-table"><thead><tr><th>Transaction</th><th>Date</th><th>Category</th><th>Amount</th><th>Status</th></tr></thead><tbody>{% for entry in school_transactions %}<tr><td>{{ entry.transaction_id }}</td><td>{{ entry.created_at }}</td><td>{{ entry.category }}</td><td>{{ entry.amount }}</td><td>{{ entry.status }}</td></tr>{% empty %}<tr><td colspan="5">No transactions recorded for this school.</td></tr>{% endfor %}</tbody></table></div></div></div>
 
-          <!-- Tab 5: Calling Usage -->
-          <div class="s2d-tab-panel" id="tab-usage">
-            <div class="row g-4">
-              <div class="col-lg-7"><div class="chart-card"><div class="chart-card-header"><h3 class="chart-card-title">Daily Calling Sessions (Last 7 Days)</h3></div><div class="chart-card-body"><div class="chart-canvas" data-s2d-chart="sch-daily-calls"></div></div></div></div>
-              <div class="col-lg-5"><div class="chart-card"><div class="chart-card-header"><h3 class="chart-card-title">Usage by Grade</h3></div><div class="chart-card-body"><div class="chart-canvas" data-s2d-chart="sch-usage-by-class"></div></div></div></div>
-            </div>
-          </div>
-
-          <!-- Tab 6: Devices -->
-          <div class="s2d-tab-panel" id="tab-devices">
-            <div data-s2d-table="sch-devices-table"></div>
-          </div>
-
-          <!-- Tab 7: Transactions -->
-          <div class="s2d-tab-panel" id="tab-transactions">
-            <div data-s2d-table="sa-payments-table"></div>
-          </div>
         </div>
       </main>
     </div>
@@ -152,7 +108,6 @@
   <script src="{% static 'vendor/apexcharts.min.js' %}"></script>
   <script src="{% static 'vendor/gsap.min.js' %}"></script>
   <script src="{% static 'js/api-config.js' %}"></script>
-  <script src="{% static 'js/demo-data.js' %}"></script>
   <script src="{% static 'js/notifications.js' %}"></script>
   <script src="{% static 'js/modals.js' %}"></script>
   <script src="{% static 'js/navigation.js' %}"></script>

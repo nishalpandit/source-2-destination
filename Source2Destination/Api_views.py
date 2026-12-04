@@ -215,7 +215,7 @@ def student_auth(request):
             "message": f"Student account is currently {student.status}."
         }, status=403)
 
-    if student.validity_status == 'Expired':
+    if not ValidityService.evaluate(student)["is_usable"]:
         return JsonResponse({
             "error": "VALIDITY_EXPIRED",
             "message": "Calling validity has expired. Recharge required."
@@ -277,13 +277,7 @@ def student_profile(request, student_code):
     dur_limits = CallingDurationEngine.resolve_limits(student)
     allowed_in_sched, sched_reason, window_type = CallingScheduleEngine.is_call_allowed(student)
 
-    # Calculate minutes used today
-    today_start = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
-    today_usage = CallRecord.objects.filter(
-        student=student,
-        start_time__gte=today_start,
-        call_status='Completed'
-    ).aggregate(total=Sum('minutes_deducted'))['total'] or 0
+    today_usage = CallingDurationEngine.minutes_used_today(student)
 
     return JsonResponse({
         "status": "success",
@@ -468,9 +462,11 @@ def student_contacts(request, student_code):
         add("Secondary Contact", student.secondary_phone, "Secondary Guardian")
     for g in student.guardian_contacts.filter(status='Active'):
         if g.father_phone:
-            add(g.name or "Father", g.father_phone, "Father")
+            add(g.name or g.relation or "Father", g.father_phone, g.relation or "Father")
         if g.mother_phone:
-            add("Mother", g.mother_phone, "Mother")
+            add(g.name if g.relation == 'Mother' and g.name else "Mother", g.mother_phone, "Mother")
+        if g.emergency_phone:
+            add(f"{g.name or g.relation or 'Guardian'} (Emergency)", g.emergency_phone, "Emergency")
 
     return JsonResponse({
         "student_code": student.code,
