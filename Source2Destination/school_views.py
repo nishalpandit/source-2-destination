@@ -1220,19 +1220,22 @@ def student_codes(request):
             "student_code": s.code,
             "class_name": s.class_name,
             "section": s.section,
-            "code": s.calling_code,
+            "code": s.calling_code or "",
             "pin_policy": s.pin_policy,
             "status": s.code_status,
             "issued_at": s.code_issued_at,
             "last_used": s.code_last_used,
         }
-        for s in students if s.calling_code
+        for s in students
     ]
+
+    class_names = sorted({s.class_name for s in students if s.class_name})
 
     context = {
         "school": school,
         "students": students,
         "issued_codes": issued_codes,
+        "class_names": class_names,
         "student_codes_json": json.dumps(student_codes_data),
         "issued_info": issued_info,
         "total_codes": len(issued_codes),

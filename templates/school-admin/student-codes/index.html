@@ -43,46 +43,45 @@
         </div>
         {% endif %}
 
-        <div class="s2d-card mb-4">
-          <div class="s2d-card-header">
-            <div>
-              <h3 class="s2d-card-title mb-0">Create or Change Calling Code</h3>
+        <!-- Compact Summary KPIs -->
+        <div class="row g-3 mb-4">
+          <div class="col-4">
+            <div class="kpi-card">
+              <div class="kpi-label">Total Students</div>
+              <div class="kpi-value mt-1">{{ total_codes|default:0 }}</div>
             </div>
-            <span class="s2d-badge s2d-badge-info">4-Digit Numeric Code</span>
           </div>
-          <div class="s2d-card-body">
-            <form method="POST" action="index.html">
-              {% csrf_token %}
-              <div class="row g-3 align-items-end">
-                <div class="col-md-8 col-lg-9">
-                  <label class="s2d-label" for="code_student_select">Select Student</label>
-                  <select id="code_student_select" name="student_id" class="s2d-select" required>
-                    {% for s in students %}
-                    <option value="{{ s.code }}">{{ s.name }} ({{ s.class_name }}) · Current Code: {{ s.calling_code }}</option>
-                    {% empty %}
-                    <option value="" disabled>No enrolled students available</option>
-                    {% endfor %}
-                  </select>
-                </div>
-                <div class="col-md-4 col-lg-3">
-                  <button type="submit" class="btn-s2d btn-s2d-primary w-100"><i data-lucide="key-round"></i><span>Generate New Code</span></button>
-                </div>
-              </div>
-            </form>
+          <div class="col-4">
+            <div class="kpi-card kpi-card--emerald">
+              <div class="kpi-label">Active Codes</div>
+              <div class="kpi-value mt-1">{{ active_codes|default:0 }}</div>
+            </div>
+          </div>
+          <div class="col-4">
+            <div class="kpi-card">
+              <div class="kpi-label">Paused Codes</div>
+              <div class="kpi-value mt-1">{{ suspended_codes|default:0 }}</div>
+            </div>
           </div>
         </div>
 
         <div class="table-card">
           <div class="table-toolbar">
             <div class="d-flex align-items-center gap-2">
-              <h3 class="s2d-card-title mb-0" style="font-size:0.95rem;">All Student Calling Codes</h3>
+              <h3 class="s2d-card-title mb-0" style="font-size:0.95rem;">Student Calling Codes</h3>
               <span class="s2d-badge s2d-badge-neutral" id="codesVisibleCount">{{ issued_codes|length }}</span>
             </div>
             <div class="table-toolbar-filters justify-content-md-end">
               <div class="table-search-wrap">
                 <i data-lucide="search" class="search-icon"></i>
-                <input type="text" id="codesSearchInput" class="table-search-input" placeholder="Search name, class, or code...">
+                <input type="text" id="codesSearchInput" class="table-search-input" placeholder="Search student name or 4-digit code...">
               </div>
+              <select id="codesClassFilter" class="table-filter-select" aria-label="Filter by class">
+                <option value="all">Class: All</option>
+                {% for cname in class_names %}
+                <option value="{{ cname }}">{{ cname }}</option>
+                {% endfor %}
+              </select>
               <div class="btn-group" role="group" aria-label="Filter by status" id="codesStatusPills" style="background:#f1f5f9;padding:3px;border-radius:8px;gap:2px;">
                 <button type="button" class="btn-s2d btn-xs-s2d codes-pill active" data-status-filter="all" style="background:#fff;color:#0f172a;box-shadow:0 1px 2px rgba(0,0,0,0.06);border:0;">All</button>
                 <button type="button" class="btn-s2d btn-xs-s2d codes-pill" data-status-filter="Active" style="background:transparent;color:#64748b;border:0;">Active</button>
@@ -97,13 +96,17 @@
               </thead>
               <tbody>
                 {% for c in issued_codes %}
-                <tr data-search="{{ c.student_name|lower }} {{ c.class_name|lower }} {{ c.section|lower }} {{ c.code|lower }}" data-status="{{ c.status }}">
+                <tr data-search="{{ c.student_name|lower }} {{ c.class_name|lower }} {{ c.section|lower }} {{ c.code|lower }}" data-class="{{ c.class_name }}" data-status="{{ c.status }}">
                   <td>
                     <span class="cell-primary">{{ c.student_name }}</span>
                     <span class="cell-sub">{{ c.class_name }} {{ c.section }}</span>
                   </td>
                   <td>
+                    {% if c.code %}
                     <span class="mono-code fw-bold" style="font-size:1.05rem;padding:4px 10px;background:#eef2ff;color:#1e3a8a;border-radius:6px;letter-spacing:0.08em;">{{ c.code }}</span>
+                    {% else %}
+                    <span class="text-muted" style="font-size:0.82rem;">Not assigned</span>
+                    {% endif %}
                   </td>
                   <td>
                     {% if c.status == 'Active' %}
@@ -116,8 +119,10 @@
                   </td>
                   <td>
                     <div class="d-flex align-items-center gap-2">
+                      {% if c.code %}
                       <button type="button" class="btn-s2d btn-s2d-secondary btn-xs-s2d btn-copy" data-copy-text="{{ c.code }}" title="Copy code"><i data-lucide="copy" style="width:13px;height:13px;"></i><span>Copy</span></button>
-                      <button type="button" class="btn-s2d btn-s2d-secondary btn-xs-s2d text-primary" data-code-action="rotate" data-student-id="{{ c.student_code }}" title="Generate a new code"><i data-lucide="refresh-cw" style="width:13px;height:13px;"></i><span>New Code</span></button>
+                      {% endif %}
+                      <button type="button" class="btn-s2d btn-s2d-secondary btn-xs-s2d text-primary" data-code-action="rotate" data-student-id="{{ c.student_code }}" title="Generate a new 4-digit code"><i data-lucide="refresh-cw" style="width:13px;height:13px;"></i><span>{% if c.code %}New Code{% else %}Generate Code{% endif %}</span></button>
                       {% if c.status == 'Active' %}
                       <button type="button" class="btn-s2d btn-s2d-secondary btn-xs-s2d text-danger" data-code-action="suspend_code" data-student-id="{{ c.student_code }}" title="Pause this code"><i data-lucide="pause" style="width:13px;height:13px;"></i><span>Pause</span></button>
                       {% else %}
@@ -127,7 +132,7 @@
                   </td>
                 </tr>
                 {% empty %}
-                <tr class="codes-empty-row"><td colspan="4" class="text-secondary-s2d text-center py-3">No calling codes created yet.</td></tr>
+                <tr class="codes-empty-row"><td colspan="4" class="text-secondary-s2d text-center py-3">No students found.</td></tr>
                 {% endfor %}
               </tbody>
             </table>
@@ -159,6 +164,7 @@
   <script>
     (function() {
       const searchInput = document.getElementById('codesSearchInput');
+      const classFilter = document.getElementById('codesClassFilter');
       const pills = document.querySelectorAll('.codes-pill');
       const rows = document.querySelectorAll('#codesTable tbody tr[data-search]');
       const countBadge = document.getElementById('codesVisibleCount');
@@ -166,11 +172,13 @@
 
       function filterCodesTable() {
         const q = (searchInput ? searchInput.value : '').trim().toLowerCase();
+        const cls = classFilter ? classFilter.value : 'all';
         let visible = 0;
         rows.forEach((tr) => {
           const matchText = !q || (tr.getAttribute('data-search') || '').includes(q);
+          const matchClass = cls === 'all' || tr.getAttribute('data-class') === cls;
           const matchStatus = activeStatus === 'all' || tr.getAttribute('data-status') === activeStatus;
-          const show = matchText && matchStatus;
+          const show = matchText && matchClass && matchStatus;
           tr.style.display = show ? '' : 'none';
           if (show) visible++;
         });
@@ -178,6 +186,7 @@
       }
 
       if (searchInput) searchInput.addEventListener('input', filterCodesTable);
+      if (classFilter) classFilter.addEventListener('change', filterCodesTable);
       pills.forEach((pill) => {
         pill.addEventListener('click', () => {
           activeStatus = pill.getAttribute('data-status-filter') || 'all';
