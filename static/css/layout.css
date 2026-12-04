@@ -437,12 +437,14 @@ body.sidebar-collapsed .sidebar-user-card {
   color: #FFFFFF !important;
 }
 .sidebar-brand-logo {
-  height: 36px;
+  height: 38px;
   width: auto;
   max-width: 168px;
   object-fit: contain;
-  border-radius: 0;
-  box-shadow: none;
+  background: #FFFFFF;
+  padding: 4px 10px;
+  border-radius: 8px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
   flex-shrink: 0;
 }
 body.sidebar-collapsed .sidebar-brand {
