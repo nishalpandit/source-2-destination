@@ -763,6 +763,10 @@
   transition: all 140ms ease;
   font-size: 0.78rem;
 }
+.btn-copy.btn-s2d {
+  width: auto;
+  height: auto;
+}
 .btn-copy:hover { border-color: var(--s2d-primary); color: var(--s2d-primary); background: var(--s2d-primary-soft); }
 .btn-copy.copied { border-color: var(--s2d-success); color: var(--s2d-success); background: var(--s2d-success-bg); }
 
