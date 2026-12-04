@@ -119,10 +119,6 @@
         <div class="sidebar-brand">
           <a href="${resolveHref(navCfg.homeRoute)}" class="sidebar-brand-link" title="Source 2 Destination">
             <img src="${resolveHref('static/images/logo.png')}" alt="Source 2 Destination Logo" class="sidebar-brand-logo">
-            <div class="sidebar-brand-text">
-              <span class="sidebar-brand-name">Source 2 Destination</span>
-              <span class="sidebar-brand-role">${navCfg.roleLabel}</span>
-            </div>
           </a>
           <button type="button" class="btn-s2d btn-s2d-ghost btn-icon-s2d d-lg-none sidebar-close-mobile" data-sidebar-close aria-label="Close navigation">
             <i data-lucide="x"></i>

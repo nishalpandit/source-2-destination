@@ -418,65 +418,51 @@ body.sidebar-collapsed .sidebar-user-card {
   box-shadow: none;
 }
 
-/* Seamless Dark-Canvas Brand Header (uses logo-dark-bg.png directly on #02182D) */
+/* Clean Full-Width White Brand Header (displays logo.png large and crisp, no radius) */
 .sidebar-brand {
   height: 82px;
-  padding: 14px 18px 12px;
-  background: #02182D !important;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07) !important;
+  padding: 10px 16px;
+  background: #FFFFFF !important;
+  border-bottom: 1px solid #E2E8F0 !important;
   box-shadow: none;
-  gap: 8px;
+  gap: 0;
 }
 .sidebar-brand-link {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  flex-direction: row;
+  align-items: center;
   justify-content: center;
   width: 100%;
-  gap: 5px;
-  color: #FFFFFF !important;
+  gap: 0;
+  color: #02182D !important;
 }
 .sidebar-brand-logo {
-  height: 38px;
+  height: 56px;
   width: auto;
-  max-width: 168px;
+  max-width: 100%;
   object-fit: contain;
-  background: #FFFFFF;
-  padding: 4px 10px;
-  border-radius: 8px;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
   flex-shrink: 0;
 }
 body.sidebar-collapsed .sidebar-brand {
   height: 68px;
-  padding: 0 10px;
+  padding: 8px;
 }
 body.sidebar-collapsed .sidebar-brand-link {
   align-items: center;
+  justify-content: center;
 }
 body.sidebar-collapsed .sidebar-brand-logo {
   height: auto;
   max-width: 52px;
 }
-.sidebar-brand-text {
-  align-items: flex-start;
-  justify-content: center;
-}
-.sidebar-brand-name {
-  display: none; /* Wordmark is rendered crisply inside logo-dark-bg.png */
-}
+.sidebar-brand-text,
+.sidebar-brand-name,
 .sidebar-brand-role {
-  display: inline-block;
-  padding: 0;
-  background: transparent;
-  border: none;
-  color: #7E9BB8 !important;
-  font-size: 0.62rem;
-  font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  line-height: 1;
-  margin-top: 0;
+  display: none !important;
 }
 
 /* Nav scroll area + clean ultra-thin scrollbar */
