@@ -905,34 +905,58 @@ def sections_list(request):
 
 # --- 5. PARENTS & GUARDIANS WHITELIST MANAGEMENT ---
 def guardians_list(request):
-    """Dynamic School Admin Parents & Guardians Directory."""
+    """Dynamic School Admin Parents & Guardians Directory grouped by Student."""
     school = get_current_school(request)
-    guardians_qs = Guardian.objects.filter(school=school).select_related('student')
-    total_guardians = guardians_qs.count()
-    active_guardians = guardians_qs.filter(status='Active').count()
+    students_qs = Student.objects.filter(school=school).prefetch_related('guardian_contacts').order_by('name')
 
-    guardians_data = [
-        {
-            "id": g.code,
-            "code": g.code,
-            "name": g.name,
-            "studentName": g.student.name if g.student else "Unassigned",
-            "className": f"{g.student.class_name} · {g.student.section}" if g.student else "",
-            "relation": g.relation,
-            "email": g.email,
-            "fatherPhone": g.father_phone or "N/A",
-            "motherPhone": g.mother_phone or "N/A",
-            "verification": g.verification,
-            "whitelistStatus": g.whitelist_status,
-            "status": g.status
-        }
-        for g in guardians_qs
-    ]
+    student_guardians_data = []
+    class_names_set = set()
+    total_guardians = 0
+    active_guardians = 0
+
+    for s in students_qs:
+        g_list = list(s.guardian_contacts.all())
+        total_guardians += len(g_list)
+        active_cnt = sum(1 for g in g_list if g.status == 'Active')
+        active_guardians += active_cnt
+        if s.class_name:
+            class_names_set.add(s.class_name)
+
+        student_guardians_data.append({
+            "id": s.code,
+            "studentCode": s.code,
+            "studentName": s.name,
+            "className": s.class_name or "",
+            "section": s.section or "",
+            "classDisplay": f"{s.class_name} · {s.section}".strip(" ·"),
+            "primaryPhone": s.primary_phone or "—",
+            "secondaryPhone": s.secondary_phone or "",
+            "guardianCount": len(g_list),
+            "activeCount": active_cnt,
+            "status": s.status,
+            "guardians": [
+                {
+                    "id": g.code,
+                    "code": g.code,
+                    "name": g.name,
+                    "relation": g.relation,
+                    "email": g.email or "",
+                    "fatherPhone": g.father_phone or "—",
+                    "motherPhone": g.mother_phone or "—",
+                    "emergencyPhone": g.emergency_phone or "—",
+                    "verification": g.verification,
+                    "whitelistStatus": g.whitelist_status,
+                    "status": g.status,
+                }
+                for g in g_list
+            ],
+        })
 
     context = {
         "school": school,
-        "guardians": guardians_qs,
-        "guardians_json": json.dumps(guardians_data),
+        "student_rows": student_guardians_data,
+        "guardians_json": json.dumps(student_guardians_data),
+        "class_names": sorted(class_names_set),
         "total_guardians": total_guardians,
         "active_guardians": active_guardians,
     }
