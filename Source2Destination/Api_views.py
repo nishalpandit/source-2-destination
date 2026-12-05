@@ -497,7 +497,9 @@ def student_contacts(request, student_code):
 
     return JsonResponse({
         "student_code": student.code,
-        "duration_left_minutes": duration_left_minutes,
+        "daily_minutes_left": daily_minutes_left,
+        "remaining_minutes": student.remaining_minutes,
+        "validity_status": validity_status,
         "validity_days_left": validity_days_left,
         "validity_expiry": validity_expiry,
         "contacts": contacts
