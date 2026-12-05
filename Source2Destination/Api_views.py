@@ -481,13 +481,6 @@ def student_contacts(request, student_code):
                 "name": name,
                 "phone": phone,
                 "relation": rel,
-                "duration_left_minutes": duration_left_minutes,
-                "remaining_minutes": student.remaining_minutes,
-                "daily_minutes_left": daily_minutes_left,
-                "max_call_minutes": max_call_minutes,
-                "validity_status": validity_status,
-                "validity_days_left": validity_days_left,
-                "validity_expiry": validity_expiry,
             })
 
     if student.primary_phone:
@@ -505,10 +498,6 @@ def student_contacts(request, student_code):
     return JsonResponse({
         "student_code": student.code,
         "duration_left_minutes": duration_left_minutes,
-        "remaining_minutes": student.remaining_minutes,
-        "daily_minutes_left": daily_minutes_left,
-        "max_call_minutes": max_call_minutes,
-        "validity_status": validity_status,
         "validity_days_left": validity_days_left,
         "validity_expiry": validity_expiry,
         "contacts": contacts
