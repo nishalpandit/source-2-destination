@@ -404,13 +404,115 @@ def student_schedule_verification(request, student_code):
     }, status=200)
 
 
+@csrf_exempt
 def student_call_history(request, student_code):
-    """Return clean call history for a student."""
+    """POST: Log a student call record. GET: Return clean call history for a student."""
     student = Student.objects.filter(
         Q(code=student_code) | Q(calling_code=student_code)
-    ).first()
+    ).select_related('school').first()
     if not student:
         return JsonResponse({"error": "STUDENT_NOT_FOUND", "message": "Student not found."}, status=404)
+
+    if request.method == "POST":
+        from datetime import datetime, timedelta
+        data = _parse_request_data(request)
+
+        call_id = (data.get('call_id') or '').strip() or f"CAL-{timezone.now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:4].upper()}"
+        parent_id = (data.get('parent_id') or '').strip()
+        date_str = (data.get('date') or '').strip()
+        time_str = (data.get('time') or '').strip()
+        call_end_str = (data.get('call_end') or '').strip()
+        try:
+            call_duration = max(0, int(data.get('call_duration') or 0))
+        except (ValueError, TypeError):
+            call_duration = 0
+
+        raw_connected = data.get('call_connected')
+        if isinstance(raw_connected, str):
+            call_connected = raw_connected.strip().lower() in ('true', '1', 'yes')
+        elif raw_connected is None:
+            call_connected = call_duration > 0
+        else:
+            call_connected = bool(raw_connected)
+
+        guardian = None
+        if parent_id:
+            guardian = student.guardian_contacts.filter(code=parent_id).first()
+
+        destination_number = (
+            (guardian.father_phone or guardian.mother_phone or guardian.emergency_phone) if guardian else None
+        ) or student.primary_phone or ""
+
+        def parse_dt(d_str, t_str):
+            if not d_str and not t_str:
+                return None
+            base_date = d_str or timezone.localdate().strftime("%Y-%m-%d")
+            base_time = t_str or "00:00:00"
+            for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+                try:
+                    naive = datetime.strptime(f"{base_date} {base_time}", fmt)
+                    return timezone.make_aware(naive, timezone.get_current_timezone())
+                except ValueError:
+                    continue
+            return None
+
+        start_time = parse_dt(date_str, time_str) or timezone.now()
+        end_time = None
+        if call_end_str:
+            if "T" in call_end_str or "-" in call_end_str:
+                try:
+                    end_time = datetime.fromisoformat(call_end_str)
+                    if timezone.is_naive(end_time):
+                        end_time = timezone.make_aware(end_time, timezone.get_current_timezone())
+                except ValueError:
+                    end_time = None
+            else:
+                end_time = parse_dt(date_str or timezone.localtime(start_time).strftime("%Y-%m-%d"), call_end_str)
+        if end_time is None and call_duration > 0:
+            end_time = start_time + timedelta(seconds=call_duration)
+
+        call_type = guardian.relation if (guardian and guardian.relation in ('Father', 'Mother', 'Guardian', 'Emergency')) else 'Father'
+        call_status = (data.get('status') or '').strip() or ('Completed' if call_connected else 'No Answer')
+        minutes_deducted = ((call_duration + 59) // 60) if (call_connected and call_duration > 0) else 0
+
+        rec, created = CallRecord.objects.update_or_create(
+            call_id=call_id,
+            defaults={
+                'school': student.school,
+                'student': student,
+                'guardian': guardian,
+                'destination_number': destination_number,
+                'call_type': call_type,
+                'start_time': start_time,
+                'end_time': end_time,
+                'duration_seconds': call_duration,
+                'minutes_deducted': minutes_deducted,
+                'call_status': call_status,
+            }
+        )
+
+        if created and minutes_deducted > 0:
+            student.remaining_minutes = max(0, student.remaining_minutes - minutes_deducted)
+            student.save(update_fields=['remaining_minutes'])
+
+        local_start = timezone.localtime(rec.start_time) if rec.start_time else None
+        local_end = timezone.localtime(rec.end_time) if rec.end_time else None
+        return JsonResponse({
+            "status": "saved",
+            "student_code": student.code,
+            "call": {
+                "call_id": rec.call_id,
+                "parent_id": rec.guardian.code if rec.guardian else (parent_id or None),
+                "date": local_start.strftime("%Y-%m-%d") if local_start else None,
+                "time": local_start.strftime("%H:%M:%S") if local_start else None,
+                "call_duration": rec.duration_seconds,
+                "call_connected": bool(rec.call_status == 'Completed' or rec.duration_seconds > 0),
+                "call_end": local_end.strftime("%H:%M:%S") if local_end else None,
+            }
+        }, status=201 if created else 200)
+
+    if request.method != "GET":
+        return JsonResponse({"error": "METHOD_NOT_ALLOWED", "message": "GET or POST required."}, status=405)
 
     try:
         limit = min(max(1, int(request.GET.get('limit') or 20)), 100)
