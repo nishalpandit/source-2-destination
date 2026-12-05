@@ -116,13 +116,20 @@ headers: Accept: application/json
 Response :
 {
   "student_code": "STU-DV-1023",
+  "daily_minutes_left": 15,
+  "remaining_minutes": 180,
+  "validity_status": "Active",
+  "validity_days_left": 177,
+  "validity_expiry": "2027-05-31",
   "contacts": [
     {
+      "parent_id": "GRD-501",
       "name": "Harpreet Gill",
       "phone": "+91 98110 40123",
       "relation": "Father"
     },
     {
+      "parent_id": "GRD-501",
       "name": "Secondary Contact",
       "phone": "+91 98110 50123",
       "relation": "Secondary Guardian"
@@ -181,34 +188,56 @@ Response :
 }
 
 
-8. Student Call History
+8. Student Call History (Log & Fetch)
 url: http://192.168.1.52:8000/api/student/STU-DV-1023/history/
+
+A) Log Call Record (POST)
+method: POST
+headers: Content-Type: application/json
+
+Request (call_duration in seconds):
+{
+  "call_id": "CAL-20261205-1001",
+  "parent_id": "GRD-501",
+  "date": "2026-12-05",
+  "time": "16:25:00",
+  "call_duration": 150,
+  "call_connected": true,
+  "call_end": "16:27:30"
+}
+
+Response (201 Created / 200 OK):
+{
+  "status": "saved",
+  "student_code": "STU-DV-1023",
+  "call": {
+    "call_id": "CAL-20261205-1001",
+    "parent_id": "GRD-501",
+    "date": "2026-12-05",
+    "time": "16:25:00",
+    "call_duration": 150,
+    "call_connected": true,
+    "call_end": "16:27:30"
+  }
+}
+
+B) Fetch Call History (GET)
 method: GET
 headers: Accept: application/json
+query params: limit (optional, default 20, max 100)
 
-Response :
+Response (200 OK):
 {
-  "status": "success",
   "student_code": "STU-DV-1023",
-  "total_calls": 7,
   "history": [
     {
-      "call_id": "CAL-20261124073334-CF24",
-      "destination_number": "+91 98110 40123",
-      "call_type": "Father",
-      "start_time": "2026-11-24T07:31:34.608229+00:00",
-      "duration_seconds": 120,
-      "minutes_deducted": 2,
-      "status": "Completed"
-    },
-    {
-      "call_id": "CAL-20261120070931-3CEF",
-      "destination_number": "+91 98110 40123",
-      "call_type": "Father",
-      "start_time": "2026-11-20T07:05:31.544232+00:00",
-      "duration_seconds": 240,
-      "minutes_deducted": 4,
-      "status": "Completed"
+      "call_id": "CAL-20261205-1001",
+      "parent_id": "GRD-501",
+      "date": "2026-12-05",
+      "time": "16:25:00",
+      "call_duration": 150,
+      "call_connected": true,
+      "call_end": "16:27:30"
     }
   ]
 }
