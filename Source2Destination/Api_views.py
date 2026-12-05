@@ -405,7 +405,7 @@ def student_schedule_verification(request, student_code):
 
 
 def student_call_history(request, student_code):
-    """Return recent call history for a student."""
+    """Return clean call history for a student."""
     student = Student.objects.filter(
         Q(code=student_code) | Q(calling_code=student_code)
     ).first()
@@ -417,24 +417,34 @@ def student_call_history(request, student_code):
     except (ValueError, TypeError):
         limit = 20
 
-    records = CallRecord.objects.filter(student=student).order_by('-start_time')[:limit]
+    phone_to_parent_id = {}
+    for g in student.guardian_contacts.all():
+        for p in (g.father_phone, g.mother_phone, g.emergency_phone):
+            digits = "".join(filter(str.isdigit, str(p or "")))
+            if digits and digits not in phone_to_parent_id:
+                phone_to_parent_id[digits] = g.code
+
+    records = CallRecord.objects.filter(student=student).select_related('guardian').order_by('-start_time')[:limit]
 
     history = []
     for r in records:
+        local_start = timezone.localtime(r.start_time) if r.start_time else None
+        local_end = timezone.localtime(r.end_time) if r.end_time else None
+        clean_num = "".join(filter(str.isdigit, str(r.destination_number or "")))
+        parent_id = r.guardian.code if r.guardian else phone_to_parent_id.get(clean_num)
+
         history.append({
             "call_id": r.call_id,
-            "destination_number": r.destination_number,
-            "call_type": r.call_type,
-            "start_time": r.start_time.isoformat() if r.start_time else None,
-            "duration_seconds": r.duration_seconds or 0,
-            "minutes_deducted": r.minutes_deducted,
-            "status": r.call_status,
+            "parent_id": parent_id,
+            "date": local_start.strftime("%Y-%m-%d") if local_start else None,
+            "time": local_start.strftime("%H:%M:%S") if local_start else None,
+            "call_duration": r.duration_seconds or 0,
+            "call_connected": bool(r.call_status == 'Completed' or (r.duration_seconds or 0) > 0),
+            "call_end": local_end.strftime("%H:%M:%S") if local_end else None,
         })
 
     return JsonResponse({
-        "status": "success",
         "student_code": student.code,
-        "total_calls": CallRecord.objects.filter(student=student).count(),
         "history": history
     })
 
