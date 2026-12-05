@@ -440,36 +440,77 @@ def student_call_history(request, student_code):
 
 
 def student_contacts(request, student_code):
-    """Returns whitelisted guardian contacts for a student."""
+    """Returns whitelisted guardian contacts for a student with parent_id and duration/validity left."""
     student = Student.objects.filter(
         Q(code=student_code) | Q(calling_code=student_code)
-    ).first()
+    ).select_related('school').first()
     if not student:
-        return JsonResponse({"error": "STUDENT_NOT_FOUND", "message": "Student not found."}, status=404)
+        return JsonResponse({"error": "STUDENT_NOT_FOUND", "message": f"Student '{student_code}' not found."}, status=404)
+
+    dur_limits = CallingDurationEngine.resolve_limits(student)
+    today_usage = CallingDurationEngine.minutes_used_today(student)
+    daily_cap = dur_limits.get("effective_daily_cap", student.daily_limit_min or 15)
+    daily_minutes_left = max(0, daily_cap - today_usage)
+    max_call_minutes = dur_limits.get("hard_max_call_duration", 15)
+
+    eval_res = ValidityService.evaluate(student)
+    validity_status = eval_res.get("status", "Active")
+    validity_days_left = eval_res.get("days_left", 0)
+    validity_expiry = student.validity_expiry.strftime("%Y-%m-%d") if student.validity_expiry else None
+    is_usable = eval_res.get("is_usable", True)
+    duration_left_minutes = min(student.remaining_minutes, daily_minutes_left) if is_usable else 0
+
+    active_guardians = list(student.guardian_contacts.filter(status='Active'))
+    phone_to_parent_id = {}
+    for g in active_guardians:
+        for p in (g.father_phone, g.mother_phone, g.emergency_phone):
+            digits = "".join(filter(str.isdigit, str(p or "")))
+            if digits and digits not in phone_to_parent_id:
+                phone_to_parent_id[digits] = g.code
 
     contacts = []
     seen = set()
 
-    def add(name, phone, rel):
+    def add(name, phone, rel, parent_id=None):
         clean = "".join(filter(str.isdigit, str(phone or "")))
         if clean and clean not in seen:
             seen.add(clean)
-            contacts.append({"name": name, "phone": phone, "relation": rel})
+            resolved_parent_id = parent_id or phone_to_parent_id.get(clean)
+            contacts.append({
+                "parent_id": resolved_parent_id,
+                "name": name,
+                "phone": phone,
+                "relation": rel,
+                "duration_left_minutes": duration_left_minutes,
+                "remaining_minutes": student.remaining_minutes,
+                "daily_minutes_left": daily_minutes_left,
+                "max_call_minutes": max_call_minutes,
+                "validity_status": validity_status,
+                "validity_days_left": validity_days_left,
+                "validity_expiry": validity_expiry,
+            })
 
     if student.primary_phone:
         add(student.guardian_name or "Primary Guardian", student.primary_phone, student.guardian_relation or "Guardian")
     if student.secondary_phone:
         add("Secondary Contact", student.secondary_phone, "Secondary Guardian")
-    for g in student.guardian_contacts.filter(status='Active'):
+    for g in active_guardians:
         if g.father_phone:
-            add(g.name or g.relation or "Father", g.father_phone, g.relation or "Father")
+            add(g.name or g.relation or "Father", g.father_phone, g.relation or "Father", g.code)
         if g.mother_phone:
-            add(g.name if g.relation == 'Mother' and g.name else "Mother", g.mother_phone, "Mother")
+            add(g.name if g.relation == 'Mother' and g.name else "Mother", g.mother_phone, "Mother", g.code)
         if g.emergency_phone:
-            add(f"{g.name or g.relation or 'Guardian'} (Emergency)", g.emergency_phone, "Emergency")
+            add(f"{g.name or g.relation or 'Guardian'} (Emergency)", g.emergency_phone, "Emergency", g.code)
 
     return JsonResponse({
         "student_code": student.code,
+        "duration_left_minutes": duration_left_minutes,
+        "remaining_minutes": student.remaining_minutes,
+        "daily_minutes_left": daily_minutes_left,
+        "max_call_minutes": max_call_minutes,
+        "validity_status": validity_status,
+        "validity_days_left": validity_days_left,
+        "validity_expiry": validity_expiry,
         "contacts": contacts
     })
 
