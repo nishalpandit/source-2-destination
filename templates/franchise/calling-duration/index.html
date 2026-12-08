@@ -37,7 +37,7 @@
         </div>
         <div class="s2d-callout indigo mb-4"><i data-lucide="shield-check"></i><div><strong>Inherited Super Admin Ceiling:</strong> Maximum Per-Call Duration cannot exceed <strong>{{ global_rule.hard_max_call_duration }} minutes</strong>; Daily Cumulative Cap cannot exceed <strong>{{ global_rule.max_daily_student_cap }} minutes</strong>.</div></div>
         <div class="s2d-card"><div class="s2d-card-body">
-          <form method="POST" action="index.html" data-s2d-form data-success-title="Franchise Duration Defaults Saved" data-success-desc="Applied duration policy to assigned schools.">
+          <form method="POST" action="index.html" data-s2d-form data-success-title="Territory Calling Policy Saved" data-success-desc="Applied frequency and plan rules to assigned schools.">
             {% csrf_token %}
             <div class="row g-3">
               <div class="col-md-4 s2d-field">
@@ -49,12 +49,81 @@
                   {% endfor %}
                 </select>
               </div>
-              <div class="col-md-4 s2d-field"><label class="s2d-label">Per-Call Limit (Max {{ global_rule.hard_max_call_duration }}m) <span class="req-star">*</span></label><input type="number" min="3" max="{{ global_rule.hard_max_call_duration }}" name="per_call_limit" class="s2d-input" value="15" required></div>
-              <div class="col-md-4 s2d-field"><label class="s2d-label">Daily Student Limit (Max {{ global_rule.max_daily_student_cap }}m) <span class="req-star">*</span></label><input type="number" min="5" max="{{ global_rule.max_daily_student_cap }}" name="daily_limit" class="s2d-input" value="20" required></div>
+              <div class="col-md-4 s2d-field">
+                <label class="s2d-label">Calling Frequency Plan <span class="req-star">*</span></label>
+                <select name="calling_frequency_type" id="frFreqSelect" class="s2d-select">
+                  <option value="daily">Option A: Daily Calling Plan</option>
+                  <option value="weekly">Option B: Weekly Calling Plan</option>
+                </select>
+              </div>
+              <div class="col-md-4 s2d-field" id="frDailyBox">
+                <label class="s2d-label">Daily Calling Limit</label>
+                <select name="daily_limit_choice" class="s2d-select">
+                  <option value="5">5 minutes per day</option>
+                  <option value="10">10 minutes per day</option>
+                  <option value="15" selected>15 minutes per day</option>
+                </select>
+              </div>
+              <div class="col-md-2 s2d-field" id="frWeeklyCountBox" style="display:none;">
+                <label class="s2d-label">Weekly Frequency</label>
+                <select name="weekly_call_limit" class="s2d-select">
+                  <option value="1">Once per week</option>
+                  <option value="2">Twice per week</option>
+                </select>
+              </div>
+              <div class="col-md-2 s2d-field" id="frWeeklyDurBox" style="display:none;">
+                <label class="s2d-label">Max Call (Mins)</label>
+                <input type="number" min="1" max="{{ global_rule.hard_max_call_duration }}" name="weekly_max_call_duration" class="s2d-input" value="10">
+              </div>
+
+              <div class="col-md-4 s2d-field">
+                <label class="s2d-label">Calling &amp; Recharge Plan Type <span class="req-star">*</span></label>
+                <select name="billing_plan_type" id="frBillingSelect" class="s2d-select">
+                  <option value="validity">Option A: Validity-Based Plan (Auto Cut-Off)</option>
+                  <option value="pay_per_minute">Option B: Pay-Per-Minute Usage Plan (₹1/min)</option>
+                </select>
+              </div>
+              <div class="col-md-4 s2d-field" id="frCutoffBox">
+                <label class="s2d-label">Auto Call Cut-Off (Mins)</label>
+                <input type="number" min="1" max="{{ global_rule.hard_max_call_duration }}" name="auto_cutoff_minutes" class="s2d-input" value="5">
+              </div>
+              <div class="col-md-4 s2d-field" id="frValidityDaysBox">
+                <label class="s2d-label">Plan Validity Period (Days)</label>
+                <input type="number" min="1" max="365" name="default_validity_days" class="s2d-input" value="30">
+              </div>
+              <div class="col-md-4 s2d-field" id="frRateBox" style="display:none;">
+                <label class="s2d-label">Rate Per Minute (₹)</label>
+                <input type="number" step="0.50" min="0.50" max="20" name="rate_per_minute" class="s2d-input" value="1.00">
+              </div>
             </div>
-            <div class="form-actions-bar"><div class="ms-auto"><button type="submit" class="btn-s2d btn-s2d-primary"><i data-lucide="save"></i><span>Apply Territory Duration Rule</span></button></div></div>
+            <div class="form-actions-bar"><div class="ms-auto"><button type="submit" class="btn-s2d btn-s2d-primary"><i data-lucide="save"></i><span>Apply Territory Calling Policy</span></button></div></div>
           </form>
         </div></div>
+        <script>
+          document.addEventListener('DOMContentLoaded', function() {
+            const freqSel = document.getElementById('frFreqSelect');
+            const billSel = document.getElementById('frBillingSelect');
+            const dBox = document.getElementById('frDailyBox');
+            const wCount = document.getElementById('frWeeklyCountBox');
+            const wDur = document.getElementById('frWeeklyDurBox');
+            const cutBox = document.getElementById('frCutoffBox');
+            const valBox = document.getElementById('frValidityDaysBox');
+            const rateBox = document.getElementById('frRateBox');
+            function syncFr() {
+              const isW = freqSel.value === 'weekly';
+              dBox.style.display = isW ? 'none' : '';
+              wCount.style.display = isW ? '' : 'none';
+              wDur.style.display = isW ? '' : 'none';
+              const isP = billSel.value === 'pay_per_minute';
+              cutBox.style.display = isP ? 'none' : '';
+              valBox.style.display = isP ? 'none' : '';
+              rateBox.style.display = isP ? '' : 'none';
+            }
+            freqSel.addEventListener('change', syncFr);
+            billSel.addEventListener('change', syncFr);
+            syncFr();
+          });
+        </script>
     
       </main>
     </div>

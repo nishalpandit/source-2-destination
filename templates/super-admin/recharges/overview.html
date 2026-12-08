@@ -39,52 +39,96 @@
         <div class="row g-3 mb-4">
           {% for p in plans %}
           <div class="col-md-4">
-            <div class="s2d-card h-100" {% if p.badge_text == 'MOST POPULAR' %}style="border-color:var(--s2d-primary);"{% endif %}>
+            <div class="s2d-card h-100">
               <div class="s2d-card-header">
                 <div>
-                  <span class="s2d-badge {% if p.badge_text == 'MOST POPULAR' %}s2d-badge-indigo{% elif p.badge_text == 'ANNUAL' %}s2d-badge-success{% else %}s2d-badge-neutral{% endif %} mb-1">
-                    {{ p.code }}{% if p.badge_text %} · {{ p.badge_text }}{% endif %}
+                  <span class="s2d-badge {% if p.plan_type == 'pay_per_minute' %}s2d-badge-success{% else %}s2d-badge-indigo{% endif %} mb-1">
+                    {% if p.plan_type == 'pay_per_minute' %}Pay-Per-Minute{% else %}Validity-Based{% endif %}{% if p.school %} · {{ p.school.code }}{% endif %}
                   </span>
                   <h3 class="s2d-card-title">{{ p.name }}</h3>
                 </div>
                 <div class="h2-s2d mb-0 mono-code">₹{{ p.price }}</div>
               </div>
               <div class="s2d-card-body">
-                <p class="text-secondary-s2d mb-3">{{ p.minutes_allocated }} calling minutes · {{ p.validity_days }} days validity · Max {{ p.per_call_cap }}m per call.</p>
-                <a href="create-plan.html?plan={{ p.code }}" class="btn-s2d {% if p.badge_text == 'MOST POPULAR' %}btn-s2d-primary{% else %}btn-s2d-secondary{% endif %} btn-sm-s2d w-100">Edit Plan</a>
+                {% if p.plan_type == 'pay_per_minute' %}
+                <p class="text-secondary-s2d mb-3">{{ p.minutes_allocated }} calling minutes (₹1/min) · Deducted by actual usage until ₹0.</p>
+                {% else %}
+                <p class="text-secondary-s2d mb-3">{{ p.validity_days }} days validity · {{ p.per_call_cap }}-minute automatic call cut-off.</p>
+                {% endif %}
+                <div class="d-flex gap-2">
+                  <a href="create-plan.html?plan={{ p.code }}" class="btn-s2d btn-s2d-secondary btn-sm-s2d flex-grow-1">Edit Plan</a>
+                  <form method="POST" action="overview.html">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="delete_plan">
+                    <input type="hidden" name="plan_code" value="{{ p.code }}">
+                    <button type="submit" class="btn-s2d btn-s2d-danger-outline btn-sm-s2d">Remove</button>
+                  </form>
+                </div>
               </div>
+            </div>
+          </div>
+          {% empty %}
+          <div class="col-12">
+            <div class="s2d-callout sky">
+              <i data-lucide="info"></i>
+              <div><strong>No Recharge Plans Created Yet</strong><br>Old plans have been removed. Click <strong>Create Recharge Plan</strong> above to add a <strong>Validity-Based Plan</strong> (5-min cut-off) or <strong>Pay-Per-Minute Plan</strong> (₹1 = 1 min), or allocate directly below.</div>
             </div>
           </div>
           {% endfor %}
         </div>
-        <div class="s2d-card"><div class="s2d-card-header"><h3 class="s2d-card-title">Direct Calling Credit Allocation (Campus / Student)</h3></div><div class="s2d-card-body">
-          <form method="POST" action="overview.html" data-s2d-form data-success-title="Calling Credits Allocated" data-success-desc="Minutes and validity topped up for target student.">
+        <div class="s2d-card"><div class="s2d-card-header"><h3 class="s2d-card-title">Direct Calling Plan / Credit Allocation</h3></div><div class="s2d-card-body">
+          <form method="POST" action="overview.html" data-s2d-form data-success-title="Allocation Applied" data-success-desc="Student calling balance or validity updated.">
             {% csrf_token %}
+            <input type="hidden" name="action" value="allocate">
             <div class="row g-3 align-items-end">
-              <div class="col-md-4 s2d-field mb-0">
-                <label class="s2d-label">Target School <span class="req-star">*</span></label>
-                <select name="school" class="s2d-select" required>
-                  {% for sch in schools %}
-                  <option value="{{ sch.code }}">{{ sch.code }} · {{ sch.name }}</option>
-                  {% endfor %}
+              <div class="col-md-3 s2d-field mb-0">
+                <label class="s2d-label">Plan Type <span class="req-star">*</span></label>
+                <select name="plan_type" id="allocPlanType" class="s2d-select" required>
+                  <option value="validity">Validity-Based Plan</option>
+                  <option value="pay_per_minute">Pay-Per-Minute Top-Up (₹1 = 1 Min)</option>
                 </select>
               </div>
               <div class="col-md-3 s2d-field mb-0">
-                <label class="s2d-label">Recharge Plan <span class="req-star">*</span></label>
-                <select name="plan" class="s2d-select" required>
+                <label class="s2d-label">Student Code <span class="req-star">*</span></label>
+                <input type="text" name="target_code" class="s2d-input mono-code" placeholder="e.g. STU-4001 or 8801" required>
+              </div>
+              {% if plans %}
+              <div class="col-md-2 s2d-field mb-0">
+                <label class="s2d-label">Catalog Plan (Optional)</label>
+                <select name="plan" class="s2d-select">
+                  <option value="">Custom Below</option>
                   {% for p in plans %}
-                  <option value="{{ p.code }}">{{ p.name }} (₹{{ p.price }} · {{ p.minutes_allocated }}m)</option>
+                  <option value="{{ p.code }}">{{ p.name }} (₹{{ p.price }})</option>
                   {% endfor %}
                 </select>
               </div>
-              <div class="col-md-3 s2d-field mb-0">
-                <label class="s2d-label">Student Code / Cohort <span class="req-star">*</span></label>
-                <input type="text" name="target_code" class="s2d-input mono-code" placeholder="e.g. S2D-OAK-8841" required>
+              {% endif %}
+              <div class="col-md-2 s2d-field mb-0" id="allocAmtWrap">
+                <label class="s2d-label">Amount (₹ = Mins)</label>
+                <input type="number" min="1" name="amount" class="s2d-input" value="100">
               </div>
-              <div class="col-md-2"><button type="submit" class="btn-s2d btn-s2d-primary w-100"><i data-lucide="zap"></i><span>Allocate</span></button></div>
+              <div class="col-md-2 s2d-field mb-0" id="allocDaysWrap">
+                <label class="s2d-label">Validity (Days)</label>
+                <input type="number" min="1" name="validity_days" class="s2d-input" value="30">
+              </div>
+              <div class="col-md-2"><button type="submit" class="btn-s2d btn-s2d-primary w-100"><i data-lucide="zap"></i><span>Apply</span></button></div>
             </div>
           </form>
         </div></div>
+        <script>
+          document.addEventListener('DOMContentLoaded', function() {
+            const sel = document.getElementById('allocPlanType');
+            const amtWrap = document.getElementById('allocAmtWrap');
+            const daysWrap = document.getElementById('allocDaysWrap');
+            function syncAlloc() {
+              const isPPM = sel.value === 'pay_per_minute';
+              amtWrap.style.display = isPPM ? '' : 'none';
+              daysWrap.style.display = isPPM ? 'none' : '';
+            }
+            sel.addEventListener('change', syncAlloc);
+            syncAlloc();
+          });
+        </script>
     
       </main>
     </div>

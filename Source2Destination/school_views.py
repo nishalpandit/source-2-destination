@@ -1415,14 +1415,13 @@ def student_status(request):
 # --- 8. CALLING DURATION RULES & LIMITS ---
 @transaction.atomic
 def calling_duration(request):
-    """Manage the school default and class-specific calling limits."""
+    """Manage school calling frequency (Daily 5/10/15m vs Weekly 1x/2x), plan type (Validity vs Pay-Per-Minute), and class overrides."""
     from django import forms
     from django.contrib import messages
     from django.urls import reverse
 
     school = get_current_school(request)
     if request.method == 'POST':
-        # Serialize updates for the school and its class rules.
         school = School.objects.select_for_update().get(pk=school.pk)
     global_rule = get_global_duration_rule()
     campus_per_call, campus_daily = CallingDurationEngine.campus_limits(school, global_rule)
@@ -1438,7 +1437,7 @@ def calling_duration(request):
 
     rule = CallingDurationEngine.class_rule(school, selected_class.name) if selected_class else None
     max_call = campus_per_call
-    daily_limit = campus_daily
+    daily_limit = school.daily_duration_cap if (school and school.daily_duration_cap in (5, 10, 15)) else min(15, campus_daily)
     if rule:
         daily_limit = min(daily_limit, rule.daily_cumulative_limit)
         max_call = min(max_call, rule.max_call_duration, daily_limit)
@@ -1454,6 +1453,61 @@ def calling_duration(request):
             if 'max_call' in data and 'daily_limit' in data and data['max_call'] > data['daily_limit']:
                 self.add_error('max_call', 'The per-call limit must fit within the daily limit.')
             return data
+
+    if request.method == 'POST' and request.POST.get('action') == 'save_school_policy':
+        if is_franchise_managed:
+            messages.error(request, 'School-wide calling policies are managed by your Franchise Partner.')
+            return redirect(reverse('source2destination:school_admin_calling_duration'))
+
+        freq_type = request.POST.get('calling_frequency_type', 'daily')
+        if freq_type not in ('daily', 'weekly'):
+            freq_type = 'daily'
+
+        daily_choice = int(request.POST.get('daily_limit_choice') or 15)
+        if daily_choice not in (5, 10, 15):
+            daily_choice = 15
+
+        weekly_calls = int(request.POST.get('weekly_call_limit') or 1)
+        if weekly_calls not in (1, 2):
+            weekly_calls = 1
+
+        weekly_max_dur = max(1, min(call_ceiling, int(request.POST.get('weekly_max_call_duration') or 10)))
+
+        billing_type = request.POST.get('billing_plan_type', 'validity')
+        if billing_type not in ('validity', 'pay_per_minute'):
+            billing_type = 'validity'
+
+        auto_cutoff = max(1, min(call_ceiling, int(request.POST.get('auto_cutoff_minutes') or 5)))
+        default_val_days = max(1, min(365, int(request.POST.get('default_validity_days') or 30)))
+        try:
+            rate_val = max(0.10, float(request.POST.get('rate_per_minute') or 1.00))
+        except (ValueError, TypeError):
+            rate_val = 1.00
+
+        school.calling_frequency_type = freq_type
+        school.daily_duration_cap = daily_choice
+        school.weekly_call_limit = weekly_calls
+        school.weekly_max_call_duration = weekly_max_dur
+        school.billing_plan_type = billing_type
+        school.auto_cutoff_minutes = auto_cutoff
+        school.default_validity_days = default_val_days
+        school.rate_per_minute = rate_val
+        school.save(update_fields=[
+            'calling_frequency_type', 'daily_duration_cap', 'weekly_call_limit',
+            'weekly_max_call_duration', 'billing_plan_type', 'auto_cutoff_minutes',
+            'default_validity_days', 'rate_per_minute'
+        ])
+
+        effective_per_call = auto_cutoff if billing_type == 'validity' else (weekly_max_dur if freq_type == 'weekly' else daily_choice)
+        saved_rule = CampusDurationRule.objects.filter(
+            school=school, academic_class__isnull=True, scope=CallingDurationEngine.SCHOOL_SCOPE
+        ).order_by('pk').first() or CampusDurationRule(school=school, scope=CallingDurationEngine.SCHOOL_SCOPE)
+        saved_rule.max_call_duration = min(call_ceiling, effective_per_call)
+        saved_rule.daily_cumulative_limit = min(daily_ceiling, daily_choice)
+        saved_rule.save()
+
+        messages.success(request, 'School calling frequency and plan configuration saved.')
+        return redirect(reverse('source2destination:school_admin_calling_duration'))
 
     form = DurationForm(request.POST if request.method == 'POST' else None,
                         initial={'max_call': max_call, 'daily_limit': daily_limit})
@@ -1645,14 +1699,17 @@ def recharges_overview(request):
 
 
 def student_recharge(request):
-    """School Admin: Initiate student account recharge and top-up calling minutes."""
+    """School Admin: Apply Validity-Based Plan or Pay-Per-Minute top-up for a student."""
     school = get_current_school(request)
     students = Student.objects.filter(school=school).order_by('name')
-    plans = RechargePlan.objects.filter(status='Active').order_by('price')
+    plans = RechargePlan.objects.filter(
+        Q(school=school) | Q(school__isnull=True), status='Active'
+    ).order_by('plan_type', 'price')
 
     if request.method == "POST":
         student_id = request.POST.get('student_id')
-        plan_id = request.POST.get('plan_id')
+        plan_id = (request.POST.get('plan_id') or '').strip()
+        recharge_type = request.POST.get('recharge_type') or (school.billing_plan_type if school else 'validity')
         payment_mode = request.POST.get('payment_mode', 'Campus Bursar Desk Ledger')
         voucher_ref = request.POST.get('voucher_ref', '')
 
@@ -1662,15 +1719,39 @@ def student_recharge(request):
         ).first()
         plan = RechargePlan.objects.filter(
             Q(code=plan_id) | Q(id=plan_id if str(plan_id).isdigit() else 0)
-        ).first()
+        ).first() if plan_id else None
 
-        if student and plan:
-            RechargeService.process_recharge(
-                student=student,
-                plan=plan,
-                payment_mode=payment_mode,
-                voucher_ref=voucher_ref
-            )
+        if student:
+            if plan:
+                RechargeService.process_recharge(
+                    student=student,
+                    plan=plan,
+                    payment_mode=payment_mode,
+                    voucher_ref=voucher_ref
+                )
+            elif recharge_type == 'pay_per_minute':
+                amount = float(request.POST.get('amount') or 100)
+                RechargeService.process_recharge(
+                    student=student,
+                    plan=None,
+                    amount=amount,
+                    validity_days=0,
+                    plan_type='pay_per_minute',
+                    payment_mode=payment_mode,
+                    voucher_ref=voucher_ref
+                )
+            else:
+                days = int(request.POST.get('validity_days') or (school.default_validity_days if school else 30))
+                amount = float(request.POST.get('amount') or 0)
+                RechargeService.process_recharge(
+                    student=student,
+                    plan=None,
+                    amount=amount,
+                    validity_days=days,
+                    plan_type='validity',
+                    payment_mode=payment_mode,
+                    voucher_ref=voucher_ref
+                )
         return redirect('/school-admin/recharges/overview.html')
 
     context = {

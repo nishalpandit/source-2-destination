@@ -56,25 +56,35 @@ Request:
 Response :
 {
   "status": "authenticated",
+  "session_token": "SESS-8A3F9B21C4D0E1",
+  "auto_logout_after_call": true,
   "student": {
     "code": "STU-DV-1023",
     "name": "Shaurya Gill",
-    "remaining_minutes": 125,
+    "remaining_minutes": 100,
+    "wallet_balance": 100.0,
     "validity_expiry": "2027-02-11",
-    "daily_limit_minutes": 12
+    "daily_limit_minutes": 10,
+    "daily_minutes_left": 10
   },
-  "max_call_seconds": 1200,
+  "calling_plan": {
+    "frequency_type": "daily",
+    "daily_limit_minutes": 10,
+    "daily_minutes_left": 10,
+    "weekly_call_limit": 1,
+    "weekly_calls_remaining": 1,
+    "weekly_max_call_duration": 10,
+    "billing_plan_type": "validity",
+    "auto_cutoff_minutes": 5,
+    "rate_per_minute": 1.0
+  },
+  "max_call_seconds": 300,
   "contacts": [
     {
+      "parent_id": "GRD-501",
       "name": "Harpreet Gill",
       "phone": "+91 98110 40123",
       "relation": "Father",
-      "authorized": true
-    },
-    {
-      "name": "Mother",
-      "phone": "+91 98110 50123",
-      "relation": "Mother",
       "authorized": true
     }
   ]
@@ -147,25 +157,40 @@ Request:
 {
   "student_code": "STU-DV-1023",
   "dialed_number": "+91 98110 40123",
-  "device_id": "8f3b2a1c0d9e4567"
+  "device_id": "8f3b2a1c0d9e4567",
+  "session_token": "SESS-8A3F9B21C4D0E1"
 }
 
 Response (200 OK):
 {
   "authorized": true,
-  "session_token": "SESS-1F249235D17D",
-  "max_seconds": 720,
-  "recipient_name": "Harpreet Gill"
+  "session_token": "SESS-8A3F9B21C4D0E1",
+  "max_seconds": 300,
+  "recipient_name": "Harpreet Gill",
+  "billing_plan_type": "validity",
+  "calling_frequency_type": "daily"
+}
+
+Response (401 Unauthorized — Auto-Logout / Session Expired):
+{
+  "authorized": false,
+  "error": "SESSION_EXPIRED",
+  "require_reauth": true,
+  "redirect_to": "login",
+  "reason": "Session expired: Student must log in again to make a call."
 }
 
 Response (403 Forbidden ):
 {
   "authorized": false,
+  "error": "CALL_NOT_AUTHORIZED",
+  "require_reauth": false,
+  "redirect_to": null,
   "reason": "Unauthorized number: Dialing +91 99999 88888 is rejected by parent whitelist policy."
 }
 
 
-7. Call Terminate & Minute Deduction
+7. Call Terminate & Minute Deduction (Triggers Auto-Logout)
 url: http://192.168.1.52:8000/api/call/terminate/
 method: POST
 headers: Content-Type: application/json
@@ -184,14 +209,19 @@ Response :
   "status": "success",
   "call_id": "CAL-20261124073334-CF24",
   "minutes_deducted": 2,
-  "remaining_minutes": 123
+  "amount_deducted": 2.0,
+  "remaining_minutes": 98,
+  "wallet_balance": 98.0,
+  "session_expired": true,
+  "require_reauth": true,
+  "redirect_to": "login"
 }
 
 
 8. Student Call History (Log & Fetch)
 url: http://192.168.1.52:8000/api/student/STU-DV-1023/history/
 
-A) Log Call Record (POST)
+A) Log Call Record (POST — also invalidates session for Auto-Logout)
 method: POST
 headers: Content-Type: application/json
 
@@ -210,6 +240,11 @@ Response (201 Created / 200 OK):
 {
   "status": "saved",
   "student_code": "STU-DV-1023",
+  "remaining_minutes": 97,
+  "wallet_balance": 97.0,
+  "session_expired": true,
+  "require_reauth": true,
+  "redirect_to": "login",
   "call": {
     "call_id": "CAL-20261205-1001",
     "parent_id": "GRD-501",

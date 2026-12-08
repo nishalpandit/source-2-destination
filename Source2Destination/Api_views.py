@@ -215,23 +215,46 @@ def student_auth(request):
             "message": f"Student account is currently {student.status}."
         }, status=403)
 
-    if not ValidityService.evaluate(student)["is_usable"]:
+    school = student.school
+    billing_type = getattr(school, 'billing_plan_type', 'validity') if school else 'validity'
+
+    if billing_type == 'validity':
+        if not ValidityService.evaluate(student)["is_usable"]:
+            return JsonResponse({
+                "error": "VALIDITY_EXPIRED",
+                "message": "Validity-Based Plan has expired. Recharge required."
+            }, status=403)
+    else:
+        if (student.remaining_minutes or 0) <= 0:
+            return JsonResponse({
+                "error": "BALANCE_EXHAUSTED",
+                "message": "Pay-Per-Minute balance is exhausted (₹0 / 0 mins). Recharge required."
+            }, status=403)
+
+    dur_limits = CallingDurationEngine.resolve_limits(student)
+    frequency_type = dur_limits.get("calling_frequency_type", "daily")
+    if frequency_type == 'weekly' and dur_limits.get("weekly_calls_remaining", 0) <= 0:
         return JsonResponse({
-            "error": "VALIDITY_EXPIRED",
-            "message": "Calling validity has expired. Recharge required."
+            "error": "WEEKLY_LIMIT_REACHED",
+            "message": f"Weekly calling limit reached ({dur_limits.get('weekly_call_limit')} call(s)/week allowed)."
+        }, status=403)
+    if frequency_type == 'daily' and dur_limits.get("daily_remaining", 0) <= 0:
+        return JsonResponse({
+            "error": "DAILY_LIMIT_REACHED",
+            "message": "Daily calling limit reached. Calling resumes tomorrow."
         }, status=403)
 
-    # get duration limits and allowed contacts
-    dur_limits = CallingDurationEngine.resolve_limits(student)
+    session_token = f"SESS-{uuid.uuid4().hex[:14].upper()}"
 
     contacts = []
     seen_numbers = set()
 
-    def add_contact(name, phone, relation):
+    def add_contact(name, phone, relation, parent_id=None):
         clean = "".join(filter(str.isdigit, str(phone or "")))
         if clean and clean not in seen_numbers:
             seen_numbers.add(clean)
             contacts.append({
+                "parent_id": parent_id,
                 "name": name,
                 "phone": phone,
                 "relation": relation,
@@ -245,23 +268,40 @@ def student_auth(request):
 
     for g in student.guardian_contacts.filter(status='Active'):
         if g.father_phone:
-            add_contact(g.name or "Father", g.father_phone, "Father")
+            add_contact(g.name or "Father", g.father_phone, "Father", g.code)
         if g.mother_phone:
-            add_contact("Mother", g.mother_phone, "Mother")
+            add_contact("Mother", g.mother_phone, "Mother", g.code)
 
     student.code_last_used = timezone.now()
-    student.save(update_fields=['code_last_used'])
+    student.active_session_token = session_token
+    student.session_started_at = timezone.now()
+    student.save(update_fields=['code_last_used', 'active_session_token', 'session_started_at'])
 
     return JsonResponse({
         "status": "authenticated",
+        "session_token": session_token,
+        "auto_logout_after_call": True,
         "student": {
             "code": student.code,
             "name": student.name,
             "remaining_minutes": student.remaining_minutes,
+            "wallet_balance": float(student.wallet_balance or 0),
             "validity_expiry": student.validity_expiry.strftime("%Y-%m-%d") if student.validity_expiry else None,
-            "daily_limit_minutes": dur_limits.get("effective_daily_cap", student.daily_limit_min or 30),
+            "daily_limit_minutes": dur_limits.get("effective_daily_cap", student.daily_limit_min or 15),
+            "daily_minutes_left": dur_limits.get("daily_remaining", 0),
         },
-        "max_call_seconds": dur_limits.get("hard_max_call_duration", 15) * 60,
+        "calling_plan": {
+            "frequency_type": frequency_type,
+            "daily_limit_minutes": dur_limits.get("effective_daily_cap", 15),
+            "daily_minutes_left": dur_limits.get("daily_remaining", 0),
+            "weekly_call_limit": dur_limits.get("weekly_call_limit", 1),
+            "weekly_calls_remaining": dur_limits.get("weekly_calls_remaining", 1),
+            "weekly_max_call_duration": dur_limits.get("weekly_max_call_duration", 10),
+            "billing_plan_type": billing_type,
+            "auto_cutoff_minutes": dur_limits.get("auto_cutoff_minutes", 5),
+            "rate_per_minute": dur_limits.get("rate_per_minute", 1.0),
+        },
+        "max_call_seconds": dur_limits.get("effective_per_call_limit", 5) * 60,
         "contacts": contacts,
     })
 
@@ -319,29 +359,40 @@ def student_validity(request, student_code):
         student.remaining_minutes <= 10
     )
 
-    plans = RechargePlan.objects.filter(status='Active').order_by('price')[:4]
+    plans = RechargePlan.objects.filter(
+        Q(school=student.school) | Q(school__isnull=True),
+        status='Active'
+    ).order_by('plan_type', 'price')[:6]
     recharge_plans = [
         {
             "plan_code": p.code,
+            "plan_type": p.plan_type,
             "name": p.name,
             "price": float(p.price),
             "validity_days": p.validity_days,
             "minutes": p.minutes_allocated,
+            "auto_cutoff_minutes": p.per_call_cap,
             "badge": p.badge_text or ""
         }
         for p in plans
     ]
+    school = student.school
+    dur_limits = CallingDurationEngine.resolve_limits(student)
 
     return JsonResponse({
         "student_code": student.code,
         "name": student.name,
-        "school": student.school.code if student.school else "",
+        "school": school.code if school else "",
+        "calling_frequency_type": dur_limits.get("calling_frequency_type", "daily"),
+        "billing_plan_type": dur_limits.get("billing_plan_type", "validity"),
+        "auto_cutoff_minutes": dur_limits.get("auto_cutoff_minutes", 5),
+        "rate_per_minute": dur_limits.get("rate_per_minute", 1.0),
         "validity_status": validity_status,
         "validity_expiry": student.validity_expiry.strftime("%Y-%m-%d") if student.validity_expiry else None,
         "days_remaining": days_left,
         "calling_allowed": calling_allowed,
         "remaining_minutes": student.remaining_minutes,
-        "wallet_balance": float(student.wallet_balance),
+        "wallet_balance": float(student.wallet_balance or 0),
         "recharge_required": recharge_required,
         "recharge_plans": recharge_plans
     }, status=200)
@@ -473,7 +524,9 @@ def student_call_history(request, student_code):
 
         call_type = guardian.relation if (guardian and guardian.relation in ('Father', 'Mother', 'Guardian', 'Emergency')) else 'Father'
         call_status = (data.get('status') or '').strip() or ('Completed' if call_connected else 'No Answer')
-        minutes_deducted = ((call_duration + 59) // 60) if (call_connected and call_duration > 0) else 0
+        minutes_used = ((call_duration + 59) // 60) if (call_connected and call_duration > 0) else 0
+        billing_type = getattr(student.school, 'billing_plan_type', 'validity') if student.school else 'validity'
+        rate = float(getattr(student.school, 'rate_per_minute', 1) or 1) if student.school else 1.0
 
         rec, created = CallRecord.objects.update_or_create(
             call_id=call_id,
@@ -486,20 +539,30 @@ def student_call_history(request, student_code):
                 'start_time': start_time,
                 'end_time': end_time,
                 'duration_seconds': call_duration,
-                'minutes_deducted': minutes_deducted,
+                'minutes_deducted': minutes_used,
                 'call_status': call_status,
             }
         )
 
-        if created and minutes_deducted > 0:
-            student.remaining_minutes = max(0, student.remaining_minutes - minutes_deducted)
-            student.save(update_fields=['remaining_minutes'])
+        # Under Pay-Per-Minute Plan deduct minutes & wallet balance; always auto-logout student after call
+        from decimal import Decimal
+        if created and billing_type == 'pay_per_minute' and minutes_used > 0:
+            student.remaining_minutes = max(0, student.remaining_minutes - minutes_used)
+            student.wallet_balance = max(Decimal('0.00'), (student.wallet_balance or Decimal('0.00')) - (Decimal(str(rate)) * Decimal(minutes_used)))
+        student.active_session_token = None
+        student.session_started_at = None
+        student.save(update_fields=['remaining_minutes', 'wallet_balance', 'active_session_token', 'session_started_at'])
 
         local_start = timezone.localtime(rec.start_time) if rec.start_time else None
         local_end = timezone.localtime(rec.end_time) if rec.end_time else None
         return JsonResponse({
             "status": "saved",
             "student_code": student.code,
+            "remaining_minutes": student.remaining_minutes,
+            "wallet_balance": float(student.wallet_balance or 0),
+            "session_expired": True,
+            "require_reauth": True,
+            "redirect_to": "login",
             "call": {
                 "call_id": rec.call_id,
                 "parent_id": rec.guardian.code if rec.guardian else (parent_id or None),
@@ -638,7 +701,7 @@ def student_whitelist_check(request, student_id):
 
 @csrf_exempt
 def call_authorize(request):
-    """Validate call permissions and generate session token."""
+    """Validate active login session, frequency/plan limits, and authorize a single call."""
     if request.method != "POST":
         return JsonResponse({"error": "METHOD_NOT_ALLOWED", "message": "POST required."}, status=405)
 
@@ -646,25 +709,43 @@ def call_authorize(request):
     student_code = (data.get('student_code') or '').strip()
     dialed_number = (data.get('dialed_number') or data.get('phone') or '').strip()
     device_id = (data.get('device_id') or 'Kiosk Booth').strip()
+    session_token = (data.get('session_token') or '').strip()
+    if not session_token:
+        auth_header = request.META.get('HTTP_AUTHORIZATION', '')
+        if auth_header.lower().startswith('bearer '):
+            session_token = auth_header[7:].strip()
 
-    result = CallSessionManager.initiate_session(student_code, dialed_number, device_id=device_id)
+    result = CallSessionManager.initiate_session(
+        student_code,
+        dialed_number,
+        device_id=device_id,
+        session_token=session_token,
+        enforce_session=True,
+    )
     if result.get('authorized'):
         return JsonResponse({
             "authorized": True,
             "session_token": result.get("session_token"),
             "max_seconds": result.get("max_allowed_seconds", 0),
             "recipient_name": result.get("recipient_name", ""),
+            "billing_plan_type": result.get("billing_plan_type"),
+            "calling_frequency_type": result.get("calling_frequency_type"),
         }, status=200)
     else:
+        reason = result.get("reason", "Call not authorized.")
+        is_session_err = "Session expired" in reason
         return JsonResponse({
             "authorized": False,
-            "reason": result.get("reason", "Call not authorized.")
-        }, status=403)
+            "error": "SESSION_EXPIRED" if is_session_err else "CALL_NOT_AUTHORIZED",
+            "require_reauth": is_session_err,
+            "redirect_to": "login" if is_session_err else None,
+            "reason": reason,
+        }, status=401 if is_session_err else 403)
 
 
 @csrf_exempt
 def call_terminate(request):
-    """Record call end, deduct minutes, and save record."""
+    """Record call end, deduct usage per plan, and auto-expire student session (auto logout)."""
     if request.method != "POST":
         return JsonResponse({"error": "METHOD_NOT_ALLOWED", "message": "POST required."}, status=405)
 
@@ -692,7 +773,12 @@ def call_terminate(request):
         "status": "success",
         "call_id": result.get("call_id"),
         "minutes_deducted": result.get("minutes_deducted", 0),
+        "amount_deducted": result.get("amount_deducted", 0.0),
         "remaining_minutes": result.get("remaining_minutes", 0),
+        "wallet_balance": result.get("wallet_balance", 0.0),
+        "session_expired": True,
+        "require_reauth": True,
+        "redirect_to": "login",
     }, status=200)
 
 
@@ -854,46 +940,27 @@ def payment_webhook(request):
         return JsonResponse({"error": "STUDENT_NOT_FOUND", "message": f"Student '{student_code}' not found."}, status=404)
 
     plan = RechargePlan.objects.filter(code=plan_code).first() if plan_code else None
-    if plan:
-        minutes_to_add = plan.minutes_allocated
-        days_to_add = plan.validity_days
-        plan_name = plan.name
-        if not amount:
-            amount = float(plan.price)
-    else:
-        minutes_to_add = int(data.get('minutes_added') or (amount * 2) or 100)
-        days_to_add = int(data.get('validity_days_added') or 30)
-        plan_name = "Online Payment Top-up"
-
-    with transaction.atomic():
-        recharge, created = StudentRecharge.objects.get_or_create(
-            recharge_id=recharge_id,
-            defaults={
-                "student": student,
-                "school": student.school,
-                "plan": plan,
-                "plan_name_cache": plan_name,
-                "amount": amount,
-                "minutes_added": minutes_to_add,
-                "validity_days_added": days_to_add,
-                "payment_mode": data.get("payment_mode") or "Payment Gateway Webhook",
-                "status": "Successful"
-            }
-        )
-
-        student.remaining_minutes += minutes_to_add
-        today = timezone.now().date()
-        base_expiry = student.validity_expiry if (student.validity_expiry and student.validity_expiry > today) else today
-        student.validity_expiry = base_expiry + timedelta(days=days_to_add)
-        student.save(update_fields=['remaining_minutes', 'validity_expiry'])
+    plan_type = data.get('plan_type') or (plan.plan_type if plan else getattr(student.school, 'billing_plan_type', 'validity'))
+    days_override = data.get('validity_days_added')
+    recharge = RechargeService.process_recharge(
+        student=student,
+        plan=plan,
+        amount=amount if amount else None,
+        validity_days=int(days_override) if days_override is not None else None,
+        plan_type=plan_type,
+        payment_mode=data.get("payment_mode") or "Payment Gateway Webhook",
+        voucher_ref=recharge_id,
+    )
 
     return JsonResponse({
         "status": "success",
         "recharge_id": recharge.recharge_id,
         "student_code": student.code,
-        "minutes_added": minutes_to_add,
+        "plan_type": recharge.plan_type,
+        "minutes_added": recharge.minutes_added,
         "new_remaining_minutes": student.remaining_minutes,
-        "validity_expiry": student.validity_expiry.strftime("%Y-%m-%d")
+        "wallet_balance": float(student.wallet_balance or 0),
+        "validity_expiry": student.validity_expiry.strftime("%Y-%m-%d") if student.validity_expiry else None
     }, status=200)
 
 

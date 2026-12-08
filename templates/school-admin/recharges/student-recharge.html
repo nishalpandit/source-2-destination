@@ -40,43 +40,72 @@
         </div>
 
         <!-- Recharge Plan Selection Cards -->
-        <div class="row g-4 mb-4">
+        {% if plans %}
+        <div class="row g-3 mb-4">
           {% for p in plans %}
           <div class="col-md-4 col-lg-3">
-            <div class="recharge-plan {% if p.popular %}popular{% endif %}">
-              <div class="rp-name">{{ p.name }}</div>
-              <div class="rp-desc">{{ p.description|default:'Standard campus recharge package' }}</div>
-              <div class="rp-price"><span class="rupee">{{ p.price }}</span><span class="sub">· +{{ p.minutes_allocated }} mins</span></div>
-              <div class="mt-auto">
-                <button type="button" class="btn-s2d btn-s2d-{% if p.popular %}primary{% else %}secondary-outline{% endif %} w-100 btn-sm-s2d" onclick="selectPlan('{{ p.code }}')">
-                  <i data-lucide="zap" style="width:13px;height:13px;"></i><span>Select</span>
+            <div class="s2d-card h-100">
+              <div class="s2d-card-body d-flex flex-column">
+                <span class="s2d-badge {% if p.plan_type == 'pay_per_minute' %}s2d-badge-success{% else %}s2d-badge-indigo{% endif %} mb-2 align-self-start">
+                  {% if p.plan_type == 'pay_per_minute' %}Pay-Per-Minute{% else %}Validity · {{ p.per_call_cap }}m Cut-off{% endif %}
+                </span>
+                <div class="fw-semibold text-heading">{{ p.name }}</div>
+                <div class="text-secondary-s2d mb-3" style="font-size:0.82rem;">
+                  ₹{{ p.price }} · {% if p.plan_type == 'pay_per_minute' %}{{ p.minutes_allocated }} calling mins (₹1/min){% else %}{{ p.validity_days }} days validity{% endif %}
+                </div>
+                <button type="button" class="btn-s2d btn-s2d-secondary btn-sm-s2d mt-auto w-100" onclick="document.getElementById('planIdSelect').value='{{ p.code }}';document.getElementById('rechargeTypeSelect').value='{{ p.plan_type }}';syncRechargeType();">
+                  <i data-lucide="zap" style="width:13px;height:13px;"></i><span>Select Plan</span>
                 </button>
               </div>
             </div>
           </div>
           {% endfor %}
         </div>
+        {% endif %}
 
         <div class="s2d-card"><div class="s2d-card-body">
-          <form method="POST" action="student-recharge.html" data-s2d-form data-redirect="overview.html" data-success-title="Student Recharge Applied" data-success-desc="Minutes and validity credited to student account.">
+          <form method="POST" action="student-recharge.html" data-s2d-form data-redirect="overview.html" data-success-title="Student Recharge Applied" data-success-desc="Student plan/balance updated in database.">
             {% csrf_token %}
             <div class="row g-3">
               <div class="col-md-6 s2d-field">
                 <label class="s2d-label">Student Account <span class="req-star">*</span></label>
                 <select name="student_id" class="s2d-select" required>
                   {% for s in students %}
-                  <option value="{{ s.code }}">{{ s.name }} ({{ s.calling_code }} · {{ s.remaining_minutes }}m left · {{ s.validity_status }})</option>
+                  <option value="{{ s.code }}">{{ s.name }} ({{ s.calling_code }} · ₹{{ s.wallet_balance }} / {{ s.remaining_minutes }}m · {{ s.validity_status }})</option>
                   {% endfor %}
                 </select>
               </div>
               <div class="col-md-6 s2d-field">
-                <label class="s2d-label">Recharge Plan <span class="req-star">*</span></label>
-                <select name="plan_id" class="s2d-select" required>
+                <label class="s2d-label">Recharge Plan Type <span class="req-star">*</span></label>
+                <select name="recharge_type" id="rechargeTypeSelect" class="s2d-select" required>
+                  <option value="validity" {% if school.billing_plan_type != 'pay_per_minute' %}selected{% endif %}>Option A: Validity-Based Plan ({{ school.auto_cutoff_minutes|default:5 }}-Min Auto Cut-off)</option>
+                  <option value="pay_per_minute" {% if school.billing_plan_type == 'pay_per_minute' %}selected{% endif %}>Option B: Pay-Per-Minute Usage Plan (₹1 = 1 Min)</option>
+                </select>
+              </div>
+
+              {% if plans %}
+              <div class="col-md-6 s2d-field">
+                <label class="s2d-label">Published Plan (Optional)</label>
+                <select name="plan_id" id="planIdSelect" class="s2d-select">
+                  <option value="">Custom Recharge Below</option>
                   {% for p in plans %}
-                  <option value="{{ p.code }}">{{ p.name }} ({{ p.price }} · +{{ p.minutes_allocated }} mins · {{ p.validity_days }}d)</option>
+                  <option value="{{ p.code }}">{{ p.name }} (₹{{ p.price }})</option>
                   {% endfor %}
                 </select>
               </div>
+              {% endif %}
+
+              <div class="col-md-3 s2d-field" id="rechargeAmountBox">
+                <label class="s2d-label">Amount (₹) <span class="req-star">*</span></label>
+                <input type="number" step="1" min="0" name="amount" id="rechargeAmountInput" class="s2d-input" value="100">
+                <small class="text-secondary-s2d" id="minutesPreviewText">= 100 calling minutes</small>
+              </div>
+
+              <div class="col-md-3 s2d-field" id="rechargeDaysBox">
+                <label class="s2d-label">Validity Period (Days)</label>
+                <input type="number" min="1" max="365" name="validity_days" class="s2d-input" value="{{ school.default_validity_days|default:30 }}">
+              </div>
+
               <div class="col-md-6 s2d-field">
                 <label class="s2d-label">Collection / Settlement Mode <span class="req-star">*</span></label>
                 <select name="payment_mode" class="s2d-select" required>
@@ -87,9 +116,36 @@
               </div>
               <div class="col-md-6 s2d-field"><label class="s2d-label">Receipt / Voucher Reference <span class="req-star">*</span></label><input type="text" name="voucher_ref" class="s2d-input mono-code" placeholder="e.g. DOON-DESK-2026-419" required></div>
             </div>
-            <div class="form-actions-bar"><div class="ms-auto d-flex gap-2"><a href="overview.html" class="btn-s2d btn-s2d-secondary">Cancel</a><button type="submit" class="btn-s2d btn-s2d-primary"><i data-lucide="zap"></i><span>Apply Recharge Credits</span></button></div></div>
+            <div class="form-actions-bar"><div class="ms-auto d-flex gap-2"><a href="overview.html" class="btn-s2d btn-s2d-secondary">Cancel</a><button type="submit" class="btn-s2d btn-s2d-primary"><i data-lucide="zap"></i><span>Apply Recharge</span></button></div></div>
           </form>
         </div></div>
+        <script>
+          function syncRechargeType() {
+            const typeSel = document.getElementById('rechargeTypeSelect');
+            const daysBox = document.getElementById('rechargeDaysBox');
+            const minsText = document.getElementById('minutesPreviewText');
+            const amtInput = document.getElementById('rechargeAmountInput');
+            const isPPM = typeSel && typeSel.value === 'pay_per_minute';
+            if (daysBox) daysBox.style.display = isPPM ? 'none' : '';
+            if (minsText) {
+              if (isPPM) {
+                const amt = parseFloat(amtInput ? amtInput.value : 100) || 0;
+                const rate = {{ school.rate_per_minute|default:'1' }};
+                minsText.textContent = `= ${Math.floor(amt / rate)} calling minutes`;
+                minsText.style.display = '';
+              } else {
+                minsText.style.display = 'none';
+              }
+            }
+          }
+          document.addEventListener('DOMContentLoaded', function() {
+            const typeSel = document.getElementById('rechargeTypeSelect');
+            const amtInput = document.getElementById('rechargeAmountInput');
+            if (typeSel) typeSel.addEventListener('change', syncRechargeType);
+            if (amtInput) amtInput.addEventListener('input', syncRechargeType);
+            syncRechargeType();
+          });
+        </script>
     
       </main>
     </div>

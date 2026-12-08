@@ -98,7 +98,45 @@ class School(models.Model):
     secondary_contact_phone = models.CharField(max_length=32, blank=True)
 
     # Calling policies, Schedules & Limits
-    daily_duration_cap = models.PositiveIntegerField(default=15, help_text="Daily calling limit in minutes")
+    calling_frequency_type = models.CharField(
+        max_length=16,
+        choices=[('daily', 'Daily Calling Plan'), ('weekly', 'Weekly Calling Plan')],
+        default='daily',
+        db_index=True
+    )
+    daily_duration_cap = models.PositiveIntegerField(default=15, help_text="Daily calling limit in minutes (5, 10, or 15)")
+    weekly_call_limit = models.PositiveIntegerField(
+        choices=[(1, 'Once per week'), (2, 'Twice per week')],
+        default=1,
+        help_text="Permitted calls per week when Weekly Plan is selected"
+    )
+    weekly_max_call_duration = models.PositiveIntegerField(
+        default=10,
+        help_text="Maximum call duration in minutes when Weekly Plan is selected"
+    )
+    billing_plan_type = models.CharField(
+        max_length=20,
+        choices=[
+            ('validity', 'Validity-Based Plan (Automatic Call Cut-off)'),
+            ('pay_per_minute', 'Pay-Per-Minute Usage Plan'),
+        ],
+        default='validity',
+        db_index=True
+    )
+    auto_cutoff_minutes = models.PositiveIntegerField(
+        default=5,
+        help_text="Automatic call cut-off in minutes for Validity-Based Plan (default 5 min)"
+    )
+    default_validity_days = models.PositiveIntegerField(
+        default=30,
+        help_text="Default validity period in days for Validity-Based Plan"
+    )
+    rate_per_minute = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        default=1.00,
+        help_text="INR charged per minute for Pay-Per-Minute Usage Plan (e.g. ₹1.00/min)"
+    )
     calling_window_start = models.TimeField(default="17:00")
     calling_window_end = models.TimeField(default="19:30")
     allowed_calling_days = models.CharField(
@@ -222,6 +260,8 @@ class Student(models.Model):
     )
     code_issued_at = models.DateTimeField(default=timezone.now)
     code_last_used = models.DateTimeField(null=True, blank=True)
+    active_session_token = models.CharField(max_length=64, null=True, blank=True, db_index=True)
+    session_started_at = models.DateTimeField(null=True, blank=True)
 
     status = models.CharField(
         max_length=20,
@@ -526,32 +566,51 @@ class GlobalValidityRule(models.Model):
 
 class RechargePlan(models.Model):
     """
-    Standardized student calling recharge pack catalog.
+    Calling & Recharge Plan Catalog supporting:
+    - Validity-Based Plan (Automatic Call Cut-off, e.g. 5 mins per call + validity days)
+    - Pay-Per-Minute Usage Plan (e.g. ₹100 = 100 calling minutes at ₹1/min)
     """
+    PLAN_TYPE_CHOICES = [
+        ('validity', 'Validity-Based Plan (Auto Cut-Off)'),
+        ('pay_per_minute', 'Pay-Per-Minute Usage Plan'),
+    ]
+
     code = models.CharField(max_length=32, unique=True, db_index=True, help_text="e.g. RPL-01, RPL-02")
-    name = models.CharField(max_length=128, db_index=True, help_text="e.g. Standard Term Calling Pack")
+    name = models.CharField(max_length=128, db_index=True, help_text="e.g. 30-Day 5-Min Cut-Off Plan or ₹100 Pay-Per-Minute Pack")
+    plan_type = models.CharField(max_length=20, choices=PLAN_TYPE_CHOICES, default='validity', db_index=True)
+    school = models.ForeignKey(
+        School,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='recharge_plans',
+        help_text="Optional: scope to a specific school or leave blank for all schools"
+    )
     price = models.DecimalField(max_digits=10, decimal_places=2, help_text="Price in INR (₹)")
-    minutes_allocated = models.PositiveIntegerField(help_text="Voice minutes credited")
-    validity_days = models.PositiveIntegerField(help_text="Validity extension in days")
-    per_call_cap = models.PositiveIntegerField(default=15, help_text="Per-call cap override in minutes")
-    badge_text = models.CharField(max_length=64, blank=True, help_text="e.g. MOST POPULAR, ANNUAL")
+    minutes_allocated = models.PositiveIntegerField(default=0, help_text="Voice minutes credited (Pay-Per-Minute, e.g. ₹100 = 100m)")
+    validity_days = models.PositiveIntegerField(default=30, help_text="Validity period in days (0 = unlimited/unchanged)")
+    per_call_cap = models.PositiveIntegerField(default=5, help_text="Auto call cut-off in minutes (default 5m for Validity-Based)")
+    badge_text = models.CharField(max_length=64, blank=True, help_text="e.g. VALIDITY, PAY-PER-MIN")
     status = models.CharField(max_length=20, default='Active', choices=[('Active', 'Active'), ('Draft', 'Draft')], db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        ordering = ['price']
+        ordering = ['plan_type', 'price']
         indexes = [
             models.Index(fields=['status', 'price']),
+            models.Index(fields=['plan_type', 'status']),
         ]
 
     def __str__(self):
-        return f"{self.code} · {self.name} (₹{self.price} · {self.minutes_allocated}m · {self.validity_days}d)"
+        if self.plan_type == 'pay_per_minute':
+            return f"{self.code} · {self.name} (Pay-Per-Min · ₹{self.price} = {self.minutes_allocated}m)"
+        return f"{self.code} · {self.name} (Validity · ₹{self.price} · {self.validity_days}d · {self.per_call_cap}m cut-off)"
 
 
 class StudentRecharge(models.Model):
     """
-    Ledger record for calling credit top-ups and recharge pack activations.
+    Ledger record for Validity-Based Plan activations and Pay-Per-Minute top-ups.
     """
     STATUS_CHOICES = [
         ('Successful', 'Successful'),
@@ -563,10 +622,11 @@ class StudentRecharge(models.Model):
     student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='recharges', db_index=True)
     school = models.ForeignKey(School, on_delete=models.CASCADE, related_name='recharges', db_index=True)
     plan = models.ForeignKey(RechargePlan, on_delete=models.SET_NULL, null=True, blank=True, related_name='recharges')
+    plan_type = models.CharField(max_length=20, choices=RechargePlan.PLAN_TYPE_CHOICES, default='validity')
     plan_name_cache = models.CharField(max_length=128)
     amount = models.DecimalField(max_digits=10, decimal_places=2)
-    minutes_added = models.PositiveIntegerField()
-    validity_days_added = models.PositiveIntegerField()
+    minutes_added = models.PositiveIntegerField(default=0)
+    validity_days_added = models.PositiveIntegerField(default=0)
     payment_mode = models.CharField(max_length=64, default="Campus Bursar Desk Ledger")
     voucher_ref = models.CharField(max_length=128, blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Successful', db_index=True)

@@ -615,33 +615,63 @@ def classes_list(request):
 
 
 def calling_duration(request):
-    """Franchise: Configure territory calling duration limits within inherited Super Admin ceilings."""
+    """Franchise: Configure territory calling frequency (Daily/Weekly) and plan type (Validity/Pay-Per-Minute)."""
     franchise = get_current_franchise(request)
     schools = School.objects.filter(franchise=franchise).order_by('name')
     global_rule = get_global_duration_rule()
 
     if request.method == "POST":
         target_school = request.POST.get('target_school')
-        per_call_limit = min(global_rule.hard_max_call_duration, int(request.POST.get('per_call_limit', 15)))
-        daily_limit = min(global_rule.max_daily_student_cap, int(request.POST.get('daily_limit', 20)))
+        freq_type = request.POST.get('calling_frequency_type', 'daily')
+        if freq_type not in ('daily', 'weekly'):
+            freq_type = 'daily'
 
+        daily_choice = int(request.POST.get('daily_limit_choice') or 15)
+        if daily_choice not in (5, 10, 15):
+            daily_choice = 15
+
+        weekly_calls = int(request.POST.get('weekly_call_limit') or 1)
+        if weekly_calls not in (1, 2):
+            weekly_calls = 1
+
+        weekly_max_dur = min(global_rule.hard_max_call_duration, max(1, int(request.POST.get('weekly_max_call_duration') or 10)))
+        billing_type = request.POST.get('billing_plan_type', 'validity')
+        if billing_type not in ('validity', 'pay_per_minute'):
+            billing_type = 'validity'
+
+        auto_cutoff = min(global_rule.hard_max_call_duration, max(1, int(request.POST.get('auto_cutoff_minutes') or 5)))
+        default_val_days = max(1, min(365, int(request.POST.get('default_validity_days') or 30)))
+        try:
+            rate_val = max(0.10, float(request.POST.get('rate_per_minute') or 1.00))
+        except (ValueError, TypeError):
+            rate_val = 1.00
+
+        effective_per_call = auto_cutoff if billing_type == 'validity' else (weekly_max_dur if freq_type == 'weekly' else daily_choice)
+
+        target_qs = schools
         if target_school and target_school != "All Assigned Schools (Territory Default)":
-            sch = School.objects.filter(code=target_school, franchise=franchise).first() or School.objects.filter(name=target_school, franchise=franchise).first()
-            if sch:
-                sch.daily_duration_cap = daily_limit
-                sch.save(update_fields=['daily_duration_cap'])
-                rule, _ = CampusDurationRule.objects.get_or_create(school=sch, scope="School-Wide Default")
-                rule.max_call_duration = per_call_limit
-                rule.daily_cumulative_limit = daily_limit
-                rule.save()
-        else:
-            for sch in schools:
-                sch.daily_duration_cap = daily_limit
-                sch.save(update_fields=['daily_duration_cap'])
-                rule, _ = CampusDurationRule.objects.get_or_create(school=sch, scope="School-Wide Default")
-                rule.max_call_duration = per_call_limit
-                rule.daily_cumulative_limit = daily_limit
-                rule.save()
+            target_qs = schools.filter(Q(code=target_school) | Q(name=target_school))
+
+        for sch in target_qs:
+            sch.calling_frequency_type = freq_type
+            sch.daily_duration_cap = daily_choice
+            sch.weekly_call_limit = weekly_calls
+            sch.weekly_max_call_duration = weekly_max_dur
+            sch.billing_plan_type = billing_type
+            sch.auto_cutoff_minutes = auto_cutoff
+            sch.default_validity_days = default_val_days
+            sch.rate_per_minute = rate_val
+            sch.save(update_fields=[
+                'calling_frequency_type', 'daily_duration_cap', 'weekly_call_limit',
+                'weekly_max_call_duration', 'billing_plan_type', 'auto_cutoff_minutes',
+                'default_validity_days', 'rate_per_minute'
+            ])
+            rule, _ = CampusDurationRule.objects.get_or_create(
+                school=sch, academic_class__isnull=True, scope="School-Wide Default"
+            )
+            rule.max_call_duration = min(global_rule.hard_max_call_duration, effective_per_call)
+            rule.daily_cumulative_limit = min(global_rule.max_daily_student_cap, daily_choice)
+            rule.save()
 
         return redirect('/franchise/calling-duration/index.html')
 

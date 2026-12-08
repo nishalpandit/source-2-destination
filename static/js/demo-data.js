@@ -122,22 +122,9 @@
       { id: 'COD-706', code: 'S2D-DOON-8806', studentId: 'STU-4006', studentName: 'Tanvi Deshmukh', className: 'Grade 10 · Sec B', issuedBy: 'Backend Auth Engine', issuedAt: '2026-06-01 09:15', lastUsed: '2026-11-09 18:30', pinPolicy: 'Code + 4-Digit Student PIN', status: 'Active' }
     ],
 
-    rechargePlans: [
-      { id: 'RPL-01', name: 'Starter Monthly Pack', price: 199.00, minutes: 100, validityDays: 30, perCallCap: '10 mins', applicability: 'All Schools', popular: false, status: 'Active' },
-      { id: 'RPL-02', name: 'Standard Term Calling Pack', price: 499.00, minutes: 300, validityDays: 90, perCallCap: '15 mins', applicability: 'All Schools', popular: true, status: 'Active' },
-      { id: 'RPL-03', name: 'Full Academic Year Pack', price: 1499.00, minutes: 1000, validityDays: 365, perCallCap: '15 mins', applicability: 'Boarding Schools', popular: true, status: 'Active' },
-      { id: 'RPL-04', name: 'Senior Scholar Extended Pack', price: 1999.00, minutes: 1500, validityDays: 365, perCallCap: '20 mins', applicability: 'Grades 11–12', popular: false, status: 'Active' },
-      { id: 'RPL-05', name: 'Emergency Top-Up Booster', price: 99.00, minutes: 45, validityDays: 14, perCallCap: '10 mins', applicability: 'Warden / Admin Approved', popular: false, status: 'Active' }
-    ],
+    rechargePlans: [],
 
-    recharges: [
-      { id: 'RCH-8001', date: '2026-11-10 08:30', studentId: 'STU-4001', studentName: 'Aarav Sharma', studentCode: 'S2D-DOON-8801', school: 'Doon Valley Residential Academy', franchise: 'North India EduNet Partners', planName: 'Standard Term Calling Pack', amount: 499.00, minutesAdded: 300, validityDays: 90, paymentMode: 'UPI / Razorpay', status: 'Successful' },
-      { id: 'RCH-8002', date: '2026-11-10 07:45', studentId: 'STU-4002', studentName: 'Ananya Iyer', studentCode: 'S2D-DOON-8802', school: 'Doon Valley Residential Academy', franchise: 'North India EduNet Partners', planName: 'Starter Monthly Pack', amount: 199.00, minutesAdded: 100, validityDays: 30, paymentMode: 'Net Banking', status: 'Successful' },
-      { id: 'RCH-8003', date: '2026-11-09 18:12', studentId: 'STU-4007', studentName: 'Rohan Gupta', studentCode: 'S2D-DOON-8807', school: 'Doon Valley Residential Academy', franchise: 'North India EduNet Partners', planName: 'Full Academic Year Pack', amount: 1499.00, minutesAdded: 1000, validityDays: 365, paymentMode: 'UPI / PhonePe', status: 'Successful' },
-      { id: 'RCH-8004', date: '2026-11-09 15:40', studentId: 'STU-4003', studentName: 'Vihaan Patel', studentCode: 'S2D-DOON-8803', school: 'Doon Valley Residential Academy', franchise: 'North India EduNet Partners', planName: 'Standard Term Calling Pack', amount: 499.00, minutesAdded: 300, validityDays: 90, paymentMode: 'School Desk Cash', status: 'Pending' },
-      { id: 'RCH-8005', date: '2026-11-09 12:05', studentId: 'STU-4010', studentName: 'Priya Nair', studentCode: 'S2D-DOON-8810', school: 'Doon Valley Residential Academy', franchise: 'North India EduNet Partners', planName: 'Full Academic Year Pack', amount: 1499.00, minutesAdded: 1000, validityDays: 365, paymentMode: 'UPI / GooglePay', status: 'Successful' },
-      { id: 'RCH-8006', date: '2026-11-08 17:20', studentId: 'STU-4005', studentName: 'Aditya Verma', studentCode: 'S2D-DOON-8805', school: 'Doon Valley Residential Academy', franchise: 'North India EduNet Partners', planName: 'Emergency Top-Up Booster', amount: 99.00, minutesAdded: 45, validityDays: 14, paymentMode: 'Debit Card', status: 'Failed' }
-    ],
+    recharges: [],
 
     subscriptions: [
       { id: 'SUB-9001', schoolId: 'SCH-1001', school: 'Doon Valley Residential Academy', franchise: 'North India EduNet Partners', planName: 'Enterprise Boarding Annual', billingCycle: 'Annual', studentSeats: 750, deviceSeats: 35, amount: 150000.00, startDate: '2026-08-15', expiryDate: '2027-08-15', autoRenew: 'Enabled', status: 'Active' },

@@ -579,27 +579,46 @@ def validity_overview(request):
 
 
 def recharges_overview(request):
-    """Super Admin: Recharge plans catalog and direct credit allocation."""
+    """Super Admin: Dual Calling & Recharge Plans catalog and direct student allocation."""
     if request.method == "POST":
-        school_code = request.POST.get('school')
+        action = request.POST.get('action', 'allocate')
+        if action == 'delete_plan':
+            del_code = request.POST.get('plan_code', '').strip()
+            RechargePlan.objects.filter(code=del_code).delete()
+            return redirect('/super-admin/recharges/overview.html')
+
         plan_code = request.POST.get('plan')
         target_code = request.POST.get('target_code', '').strip()
+        custom_type = request.POST.get('plan_type')
 
-        plan = RechargePlan.objects.filter(code=plan_code).first()
+        plan = RechargePlan.objects.filter(code=plan_code).first() if plan_code else None
         student = Student.objects.filter(
             Q(code=target_code) | Q(calling_code=target_code)
-        ).first()
+        ).select_related('school').first()
 
-        if plan and student:
-            RechargeService.process_recharge(
-                student=student,
-                plan=plan,
-                payment_mode="Super Admin Direct Credit Allocation",
-                voucher_ref=f"ALLOC-{plan.code}"
-            )
+        if student:
+            if plan:
+                RechargeService.process_recharge(
+                    student=student,
+                    plan=plan,
+                    payment_mode="Super Admin Direct Allocation",
+                    voucher_ref=f"ALLOC-{plan.code}"
+                )
+            elif custom_type in ('validity', 'pay_per_minute'):
+                amt = request.POST.get('amount') or 100
+                days = request.POST.get('validity_days') or 30
+                RechargeService.process_recharge(
+                    student=student,
+                    plan=None,
+                    amount=amt,
+                    validity_days=days if custom_type == 'validity' else 0,
+                    plan_type=custom_type,
+                    payment_mode="Super Admin Direct Allocation",
+                    voucher_ref=f"ALLOC-{custom_type.upper()}"
+                )
         return redirect('/super-admin/recharges/overview.html')
 
-    plans = RechargePlan.objects.all().order_by('price')
+    plans = RechargePlan.objects.select_related('school').all().order_by('plan_type', 'price')
     schools = School.objects.all().order_by('name')
 
     context = {
@@ -610,41 +629,64 @@ def recharges_overview(request):
 
 
 def recharge_create_plan(request):
-    """Super Admin: Create or edit recharge plan."""
+    """Super Admin: Create or edit Validity-Based or Pay-Per-Minute calling & recharge plan."""
     plan_code = request.GET.get('plan')
     plan = RechargePlan.objects.filter(code=plan_code).first() if plan_code else None
 
     if request.method == "POST":
         name = request.POST.get('plan_name', '').strip()
-        price = float(request.POST.get('price', 22.00))
-        minutes = int(request.POST.get('minutes', 300))
-        validity_days = int(request.POST.get('validity_days', 120))
-        per_call_cap = int(request.POST.get('per_call_cap', 15))
+        plan_type = request.POST.get('plan_type', 'validity')
+        if plan_type not in ('validity', 'pay_per_minute'):
+            plan_type = 'validity'
+
+        school_code = request.POST.get('school_code', '').strip()
+        school = School.objects.filter(code=school_code).first() if school_code else None
+
+        price = float(request.POST.get('price') or 100.00)
+        if plan_type == 'pay_per_minute':
+            minutes = int(request.POST.get('minutes') or int(price))
+            validity_days = int(request.POST.get('validity_days') or 0)
+            per_call_cap = int(request.POST.get('per_call_cap') or 15)
+            badge = "PAY-PER-MIN"
+        else:
+            minutes = 0
+            validity_days = max(1, int(request.POST.get('validity_days') or 30))
+            per_call_cap = max(1, int(request.POST.get('per_call_cap') or 5))
+            badge = f"{per_call_cap}M CUT-OFF"
+
         status = request.POST.get('status', 'Active')
 
         if plan:
             plan.name = name
+            plan.plan_type = plan_type
+            plan.school = school
             plan.price = price
             plan.minutes_allocated = minutes
             plan.validity_days = validity_days
             plan.per_call_cap = per_call_cap
+            plan.badge_text = badge
             plan.status = status
             plan.save()
         else:
-            code = f"RPL-{RechargePlan.objects.count() + 1:02d}"
+            prefix = "PPM" if plan_type == "pay_per_minute" else "VAL"
+            code = f"RPL-{prefix}-{uuid.uuid4().hex[:4].upper()}"
             RechargePlan.objects.create(
                 code=code,
                 name=name,
+                plan_type=plan_type,
+                school=school,
                 price=price,
                 minutes_allocated=minutes,
                 validity_days=validity_days,
                 per_call_cap=per_call_cap,
+                badge_text=badge,
                 status=status
             )
         return redirect('/super-admin/recharges/overview.html')
 
     context = {
         "plan": plan,
+        "schools": School.objects.all().order_by('name'),
     }
     return render(request, 'super-admin/recharges/create-plan.html', context)
 
