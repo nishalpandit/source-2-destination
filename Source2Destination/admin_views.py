@@ -6,6 +6,8 @@ Handles all Super Admin UI views, dynamic school management, and institutional K
 import os
 import csv
 import json
+import uuid
+from django.contrib import messages
 from datetime import timedelta
 from django.shortcuts import render, redirect, get_object_or_404
 from django.http import HttpResponse, Http404, HttpResponseBadRequest, JsonResponse
@@ -25,6 +27,9 @@ from .calling_services import (
     get_global_duration_rule, get_global_validity_rule,
     CallingDurationEngine, CallingScheduleEngine, ValidityService, RechargeService
 )
+
+
+from .plan_forms import RechargePlanForm, SchoolCallingPolicyForm
 
 
 def log_admin_action(actor="Super Admin", action_type="UPDATE", domain="General", target_id="", description="", ip="127.0.0.1"):
@@ -461,7 +466,21 @@ def calling_duration(request):
     """Super Admin: View & edit platform-wide calling duration ceilings."""
     rule = get_global_duration_rule()
 
-    if request.method == "POST":
+    schools = School.objects.order_by('name')
+    school_id = request.POST.get('school') if request.method == 'POST' else request.GET.get('school')
+    policy_school = get_object_or_404(schools, pk=school_id) if school_id and school_id.isdecimal() else None
+    policy_post = request.method == 'POST' and request.POST.get('action') == 'save_school_policy'
+    if policy_post and not policy_school:
+        raise Http404('Select a school.')
+    policy_form = SchoolCallingPolicyForm(
+        request.POST if policy_post else None, instance=policy_school, ceiling=rule.hard_max_call_duration,
+    ) if policy_school else None
+    if policy_post and policy_form.is_valid():
+        policy_form.save()
+        messages.success(request, 'School calling policy saved.')
+        return redirect(f'?school={policy_school.pk}')
+
+    if request.method == "POST" and not policy_post:
         rule.default_call_duration = int(request.POST.get('default_call', rule.default_call_duration))
         rule.hard_max_call_duration = int(request.POST.get('max_call', rule.hard_max_call_duration))
         rule.max_daily_student_cap = int(request.POST.get('max_daily', rule.max_daily_student_cap))
@@ -471,7 +490,7 @@ def calling_duration(request):
         return redirect('/super-admin/calling-duration/index.html')
 
     context = {
-        "rule": rule,
+        "rule": rule, "policy_schools": schools, "policy_school": policy_school, "policy_form": policy_form,
     }
     return render(request, 'super-admin/calling-duration/index.html', context)
 
@@ -582,41 +601,31 @@ def recharges_overview(request):
     """Super Admin: Dual Calling & Recharge Plans catalog and direct student allocation."""
     if request.method == "POST":
         action = request.POST.get('action', 'allocate')
-        if action == 'delete_plan':
-            del_code = request.POST.get('plan_code', '').strip()
-            RechargePlan.objects.filter(code=del_code).delete()
-            return redirect('/super-admin/recharges/overview.html')
+        if action == 'disable_plan':
+            plan = get_object_or_404(RechargePlan, code=request.POST.get('plan_code'))
+            plan.status = 'Draft'
+            plan.save(update_fields=['status'])
+            messages.success(request, 'Plan disabled.')
+            return redirect(request.path)
 
-        plan_code = request.POST.get('plan')
-        target_code = request.POST.get('target_code', '').strip()
-        custom_type = request.POST.get('plan_type')
-
-        plan = RechargePlan.objects.filter(code=plan_code).first() if plan_code else None
-        student = Student.objects.filter(
-            Q(code=target_code) | Q(calling_code=target_code)
-        ).select_related('school').first()
-
-        if student:
-            if plan:
-                RechargeService.process_recharge(
-                    student=student,
-                    plan=plan,
-                    payment_mode="Super Admin Direct Allocation",
-                    voucher_ref=f"ALLOC-{plan.code}"
-                )
-            elif custom_type in ('validity', 'pay_per_minute'):
-                amt = request.POST.get('amount') or 100
-                days = request.POST.get('validity_days') or 30
-                RechargeService.process_recharge(
-                    student=student,
-                    plan=None,
-                    amount=amt,
-                    validity_days=days if custom_type == 'validity' else 0,
-                    plan_type=custom_type,
-                    payment_mode="Super Admin Direct Allocation",
-                    voucher_ref=f"ALLOC-{custom_type.upper()}"
-                )
-        return redirect('/super-admin/recharges/overview.html')
+        plan_code = (request.POST.get('plan') or '').strip()
+        target_code = (request.POST.get('target_code') or '').strip()
+        plan = get_object_or_404(RechargePlan, code=plan_code) if plan_code else None
+        student = Student.objects.filter(Q(code=target_code) | Q(calling_code=target_code)).first() if target_code else None
+        try:
+            if not student:
+                raise ValueError('Select a student.')
+            RechargeService.process_recharge(
+                student, plan=plan, amount=None if plan else request.POST.get('amount'),
+                validity_days=request.POST.get('validity_days'),
+                plan_type=None if plan else request.POST.get('plan_type'),
+                payment_mode='Super Admin Direct Allocation',
+            )
+        except ValueError as exc:
+            messages.error(request, str(exc))
+        else:
+            messages.success(request, 'Recharge applied.')
+        return redirect(request.path)
 
     plans = RechargePlan.objects.select_related('school').all().order_by('plan_type', 'price')
     schools = School.objects.all().order_by('name')
@@ -631,64 +640,23 @@ def recharges_overview(request):
 def recharge_create_plan(request):
     """Super Admin: Create or edit Validity-Based or Pay-Per-Minute calling & recharge plan."""
     plan_code = request.GET.get('plan')
-    plan = RechargePlan.objects.filter(code=plan_code).first() if plan_code else None
-
-    if request.method == "POST":
-        name = request.POST.get('plan_name', '').strip()
-        plan_type = request.POST.get('plan_type', 'validity')
-        if plan_type not in ('validity', 'pay_per_minute'):
-            plan_type = 'validity'
-
-        school_code = request.POST.get('school_code', '').strip()
-        school = School.objects.filter(code=school_code).first() if school_code else None
-
-        price = float(request.POST.get('price') or 100.00)
-        if plan_type == 'pay_per_minute':
-            minutes = int(request.POST.get('minutes') or int(price))
-            validity_days = int(request.POST.get('validity_days') or 0)
-            per_call_cap = int(request.POST.get('per_call_cap') or 15)
-            badge = "PAY-PER-MIN"
-        else:
-            minutes = 0
-            validity_days = max(1, int(request.POST.get('validity_days') or 30))
-            per_call_cap = max(1, int(request.POST.get('per_call_cap') or 5))
-            badge = f"{per_call_cap}M CUT-OFF"
-
-        status = request.POST.get('status', 'Active')
-
-        if plan:
-            plan.name = name
-            plan.plan_type = plan_type
-            plan.school = school
-            plan.price = price
-            plan.minutes_allocated = minutes
-            plan.validity_days = validity_days
-            plan.per_call_cap = per_call_cap
-            plan.badge_text = badge
-            plan.status = status
-            plan.save()
-        else:
-            prefix = "PPM" if plan_type == "pay_per_minute" else "VAL"
-            code = f"RPL-{prefix}-{uuid.uuid4().hex[:4].upper()}"
-            RechargePlan.objects.create(
-                code=code,
-                name=name,
-                plan_type=plan_type,
-                school=school,
-                price=price,
-                minutes_allocated=minutes,
-                validity_days=validity_days,
-                per_call_cap=per_call_cap,
-                badge_text=badge,
-                status=status
-            )
+    plan = get_object_or_404(RechargePlan, code=plan_code) if plan_code else None
+    form = RechargePlanForm(request.POST if request.method == 'POST' else None, instance=plan)
+    if request.method == 'POST' and form.is_valid():
+        item = form.save(commit=False)
+        if not item.pk:
+            item.code = f'PLAN-{uuid.uuid4().hex[:16].upper()}'
+        validity = item.plan_type == 'validity'
+        item.validity_days = item.validity_days if validity else 0
+        item.per_call_cap = 5 if validity else 0
+        item.minutes_allocated = int(item.price / item.school.rate_per_minute) if (
+            not validity and item.school and item.school.rate_per_minute > 0
+        ) else 0
+        item.badge_text = '5-MIN CUT-OFF' if validity else 'PAY-PER-MINUTE'
+        item.save()
         return redirect('/super-admin/recharges/overview.html')
 
-    context = {
-        "plan": plan,
-        "schools": School.objects.all().order_by('name'),
-    }
-    return render(request, 'super-admin/recharges/create-plan.html', context)
+    return render(request, 'super-admin/recharges/create-plan.html', {'form': form, 'plan': plan})
 
 
 def recharge_history(request):
@@ -1186,6 +1154,8 @@ def device_register(request):
         school_code = request.POST.get('school', '').strip()
         wing = request.POST.get('wingLocation', 'Main Hostel Wing').strip()
         status = request.POST.get('status', 'Online').strip()
+        raw_gender = (request.POST.get('allowed_gender') or 'All').strip().lower()
+        allowed_gender = 'Male' if raw_gender == 'male' else ('Female' if raw_gender == 'female' else 'All')
 
         school = School.objects.filter(Q(code=school_code) | Q(name__icontains=school_code)).first() or schools.first()
 
@@ -1196,6 +1166,7 @@ def device_register(request):
             if school:
                 device.school = school
             device.assigned_wing = wing
+            device.allowed_gender = allowed_gender
             device.status = 'Online' if status in ['Online', 'Active'] else 'Maintenance'
             device.save()
             action_type = "UPDATE"
@@ -1209,6 +1180,8 @@ def device_register(request):
                 imei=imei,
                 hostel_block=wing,
                 assigned_wing=wing,
+                assignment_type='Shared',
+                allowed_gender=allowed_gender,
                 status='Online',
                 kiosk_mode_locked=True
             )

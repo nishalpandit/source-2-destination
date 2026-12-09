@@ -69,93 +69,7 @@
           </div></div>
         </div>
 
-        <div class="s2d-card mb-4">
-          <div class="s2d-card-header">
-            <h3 class="s2d-card-title">School Calling Frequency &amp; Plan Policy</h3>
-            <span class="badge s2d-badge-subtle">Per-School Configuration</span>
-          </div>
-          <div class="s2d-card-body">
-            <form method="post" action="{% url 'source2destination:school_admin_calling_duration' %}" id="school-policy-form">
-              {% csrf_token %}
-              <input type="hidden" name="action" value="save_school_policy">
-
-              <div class="row g-4">
-                <!-- 1. Calling Frequency -->
-                <div class="col-lg-6">
-                  <div class="p-3 border rounded-3 h-100" style="border-color:var(--s2d-border)!important;background:#f8fafc;">
-                    <div class="fw-semibold text-heading mb-2" style="font-size:0.9rem;">1. Customizable Calling Frequency</div>
-                    <div class="s2d-field mb-3">
-                      <label class="s2d-label" for="freqTypeSelect">Calling Frequency Plan</label>
-                      <select name="calling_frequency_type" id="freqTypeSelect" class="s2d-select" {% if is_franchise_managed %}disabled{% endif %}>
-                        <option value="daily" {% if school.calling_frequency_type != 'weekly' %}selected{% endif %}>Option A: Daily Calling Plan</option>
-                        <option value="weekly" {% if school.calling_frequency_type == 'weekly' %}selected{% endif %}>Option B: Weekly Calling Plan</option>
-                      </select>
-                    </div>
-
-                    <div id="dailyOptionsBox" class="s2d-field mb-0">
-                      <label class="s2d-label" for="dailyChoiceSelect">Daily Calling Time Limit</label>
-                      <select name="daily_limit_choice" id="dailyChoiceSelect" class="s2d-select" {% if is_franchise_managed %}disabled{% endif %}>
-                        <option value="5" {% if school.daily_duration_cap == 5 %}selected{% endif %}>5 minutes per day</option>
-                        <option value="10" {% if school.daily_duration_cap == 10 %}selected{% endif %}>10 minutes per day</option>
-                        <option value="15" {% if school.daily_duration_cap == 15 or school.daily_duration_cap not in '5,10' %}selected{% endif %}>15 minutes per day</option>
-                      </select>
-                    </div>
-
-                    <div id="weeklyOptionsBox" class="row g-3" style="display:none;">
-                      <div class="col-md-6 s2d-field mb-0">
-                        <label class="s2d-label" for="weeklyCallSelect">Calls Per Week</label>
-                        <select name="weekly_call_limit" id="weeklyCallSelect" class="s2d-select" {% if is_franchise_managed %}disabled{% endif %}>
-                          <option value="1" {% if school.weekly_call_limit != 2 %}selected{% endif %}>Once per week</option>
-                          <option value="2" {% if school.weekly_call_limit == 2 %}selected{% endif %}>Twice per week</option>
-                        </select>
-                      </div>
-                      <div class="col-md-6 s2d-field mb-0">
-                        <label class="s2d-label" for="weeklyMaxInput">Max Call Duration (mins)</label>
-                        <input type="number" min="1" max="{{ call_ceiling }}" name="weekly_max_call_duration" id="weeklyMaxInput" class="s2d-input" value="{{ school.weekly_max_call_duration|default:10 }}" {% if is_franchise_managed %}disabled{% endif %}>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <!-- 2. Calling & Recharge Plan Type -->
-                <div class="col-lg-6">
-                  <div class="p-3 border rounded-3 h-100" style="border-color:var(--s2d-border)!important;background:#f8fafc;">
-                    <div class="fw-semibold text-heading mb-2" style="font-size:0.9rem;">2. Calling &amp; Recharge Plan Type</div>
-                    <div class="s2d-field mb-3">
-                      <label class="s2d-label" for="billingPlanSelect">Plan Billing Mode</label>
-                      <select name="billing_plan_type" id="billingPlanSelect" class="s2d-select" {% if is_franchise_managed %}disabled{% endif %}>
-                        <option value="validity" {% if school.billing_plan_type != 'pay_per_minute' %}selected{% endif %}>Option A: Validity-Based Plan (Auto Call Cut-off)</option>
-                        <option value="pay_per_minute" {% if school.billing_plan_type == 'pay_per_minute' %}selected{% endif %}>Option B: Pay-Per-Minute Usage Plan</option>
-                      </select>
-                    </div>
-
-                    <div id="validityPlanBox" class="row g-3">
-                      <div class="col-md-6 s2d-field mb-0">
-                        <label class="s2d-label" for="autoCutoffInput">Auto Call Cut-off (mins)</label>
-                        <input type="number" min="1" max="{{ call_ceiling }}" name="auto_cutoff_minutes" id="autoCutoffInput" class="s2d-input" value="{{ school.auto_cutoff_minutes|default:5 }}" {% if is_franchise_managed %}disabled{% endif %}>
-                      </div>
-                      <div class="col-md-6 s2d-field mb-0">
-                        <label class="s2d-label" for="defaultValDaysInput">Plan Validity (days)</label>
-                        <input type="number" min="1" max="365" name="default_validity_days" id="defaultValDaysInput" class="s2d-input" value="{{ school.default_validity_days|default:30 }}" {% if is_franchise_managed %}disabled{% endif %}>
-                      </div>
-                    </div>
-
-                    <div id="ppmPlanBox" class="s2d-field mb-0" style="display:none;">
-                      <label class="s2d-label" for="ratePerMinInput">Rate Per Minute (₹) · e.g. ₹1 = 1 min (₹100 = 100 mins)</label>
-                      <input type="number" step="0.50" min="0.50" max="20" name="rate_per_minute" id="ratePerMinInput" class="s2d-input" value="{{ school.rate_per_minute|default:'1.00' }}" {% if is_franchise_managed %}disabled{% endif %}>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {% if not is_franchise_managed %}
-              <div class="form-actions-bar d-flex justify-content-end mt-3">
-                <button type="submit" class="btn-s2d btn-s2d-primary"><i data-lucide="save"></i><span>Save Calling Plan Policy</span></button>
-              </div>
-              {% endif %}
-            </form>
-          </div>
-        </div>
+        {% include "includes/school_calling_policy.html" with policy_schools=None %}
 
         <div class="s2d-card"><div class="s2d-card-header"><h3 class="s2d-card-title">Class-Specific Limit Override</h3></div><div class="s2d-card-body">
           <div class="row g-3">
@@ -195,28 +109,7 @@
             {% endif %}
           </div>
         </div></div>
-        <script>
-          document.addEventListener('DOMContentLoaded', function() {
-            const freqSel = document.getElementById('freqTypeSelect');
-            const dailyBox = document.getElementById('dailyOptionsBox');
-            const weeklyBox = document.getElementById('weeklyOptionsBox');
-            const billSel = document.getElementById('billingPlanSelect');
-            const valBox = document.getElementById('validityPlanBox');
-            const ppmBox = document.getElementById('ppmPlanBox');
 
-            function syncPolicyUI() {
-              const isWeekly = freqSel.value === 'weekly';
-              dailyBox.style.display = isWeekly ? 'none' : '';
-              weeklyBox.style.display = isWeekly ? '' : 'none';
-              const isPPM = billSel.value === 'pay_per_minute';
-              valBox.style.display = isPPM ? 'none' : '';
-              ppmBox.style.display = isPPM ? '' : 'none';
-            }
-            freqSel.addEventListener('change', syncPolicyUI);
-            billSel.addEventListener('change', syncPolicyUI);
-            syncPolicyUI();
-          });
-        </script>
 
       </main>
     </div>

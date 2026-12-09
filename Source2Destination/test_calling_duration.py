@@ -10,7 +10,7 @@ from .models import AcademicClass, CallRecord, CampusDurationRule, School, Schoo
 
 class CallingDurationTests(TestCase):
     def setUp(self):
-        self.school = School.objects.create(code='DURATION', name='Duration School')
+        self.school = School.objects.create(code='DURATION', name='Duration School', billing_plan_type='pay_per_minute')
         other_school = School.objects.create(code='OTHER', name='Other School')
         user = User.objects.create_user('duration-admin')
         SchoolAdminProfile.objects.create(user=user, school=self.school, admin_id='DURATION-ADMIN')
@@ -36,7 +36,8 @@ class CallingDurationTests(TestCase):
         self.assertEqual(response.context['form']['daily_limit'].value(), 9)
         self.assertEqual(CampusDurationRule.objects.get(academic_class=self.grade).daily_cumulative_limit, 9)
         student = Student.objects.create(school=self.school, name='Student', code='DURATION-STU',
-                                         calling_code='DURATION-CALL', class_name='Grade 8', primary_phone='9876543210')
+                                         calling_code='DURATION-CALL', class_name='Grade 8',
+                                         primary_phone='9876543210', wallet_balance=50)
         with patch('Source2Destination.calling_services.CallingScheduleEngine.is_call_allowed',
                    return_value=(True, '', 'allowed')):
             self.assertEqual(CallAuthorizationEngine.authorize_call(student, student.primary_phone)[:2], (True, 360))

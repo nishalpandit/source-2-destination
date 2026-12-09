@@ -202,6 +202,9 @@ urlpatterns = [
     path('api/student/<str:student_code>/contacts/', Api_views.student_contacts, name='api_student_contacts'),
     path('api/student/<str:student_code>/history/', Api_views.student_call_history, name='api_student_call_history'),
     path('api/call/authorize/', Api_views.call_authorize, name='api_call_authorize'),
+    path('api/call/prepare/', Api_views.call_prepare, name='api_call_prepare'),
+    path('api/call/connect/', Api_views.call_connect, name='api_call_connect'),
+    path('api/call/reconcile/', Api_views.call_reconcile, name='api_call_reconcile'),
     path('api/call/terminate/', Api_views.call_terminate, name='api_call_terminate'),
     path('api/school/<str:school_code>/students/sync/', Api_views.student_bulk_sync, name='api_student_bulk_sync'),
     path('api/payments/webhook/', Api_views.payment_webhook, name='api_payment_webhook'),
@@ -221,6 +224,9 @@ urlpatterns = [
     path('api/v1/kiosk/student/<str:student_code>/contacts/', Api_views.student_contacts),
     path('api/v1/kiosk/student/<str:student_code>/history/', Api_views.student_call_history),
     path('api/v1/kiosk/call/authorize/', Api_views.call_authorize),
+    path('api/v1/kiosk/call/prepare/', Api_views.call_prepare),
+    path('api/v1/kiosk/call/connect/', Api_views.call_connect),
+    path('api/v1/kiosk/call/reconcile/', Api_views.call_reconcile),
     path('api/v1/kiosk/call/terminate/', Api_views.call_terminate),
 
     # Fallback Template Router (for auth/, etc.)

@@ -1,9 +1,8 @@
-import random
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 from Source2Destination.models import (
     Franchise, School, Student, AcademicClass, ClassSection,
-    Guardian, StudentStatusLog, RechargePlan, StudentRecharge
+    Guardian, StudentStatusLog
 )
 
 INITIAL_GUARDIANS = [
@@ -557,51 +556,8 @@ INITIAL_SCHOOLS = [
     }
 ]
 
-INITIAL_RECHARGE_PLANS = [
-    {
-        "code": "RPL-01",
-        "name": "Starter Monthly Pack",
-        "price": 199.00,
-        "minutes_allocated": 100,
-        "validity_days": 30,
-        "per_call_cap": 10,
-        "badge_text": "",
-        "status": "Active"
-    },
-    {
-        "code": "RPL-02",
-        "name": "Standard Term Calling Pack",
-        "price": 499.00,
-        "minutes_allocated": 300,
-        "validity_days": 90,
-        "per_call_cap": 15,
-        "badge_text": "Popular",
-        "status": "Active"
-    },
-    {
-        "code": "RPL-03",
-        "name": "Full Academic Year Pack",
-        "price": 1499.00,
-        "minutes_allocated": 1000,
-        "validity_days": 365,
-        "per_call_cap": 15,
-        "badge_text": "Best Value",
-        "status": "Active"
-    },
-    {
-        "code": "RPL-04",
-        "name": "Emergency Top-Up Booster",
-        "price": 99.00,
-        "minutes_allocated": 45,
-        "validity_days": 14,
-        "per_call_cap": 10,
-        "badge_text": "Booster",
-        "status": "Active"
-    }
-]
-
 class Command(BaseCommand):
-    help = "Seed realistic Indian franchises, schools, students, classes, and recharge plans."
+    help = "Seed realistic Indian franchises, schools, students, and classes."
 
     def add_arguments(self, parser):
         parser.add_argument('--count', type=int, default=0, help="Additional bulk schools to generate")
@@ -716,50 +672,7 @@ class Command(BaseCommand):
                     )
                     idx += 1
 
-        # 6. Seed Indian Recharge Plans (₹)
-        for p_data in INITIAL_RECHARGE_PLANS:
-            plan, created = RechargePlan.objects.update_or_create(
-                code=p_data["code"],
-                defaults=p_data
-            )
-            self.stdout.write(f"{'Created' if created else 'Updated'} plan: {plan.name} (₹{plan.price})")
-
-        # 7. Seed Student Recharge transactions if empty
-        if primary_school and not StudentRecharge.objects.filter(school=primary_school).exists():
-            plan_term = RechargePlan.objects.filter(code="RPL-02").first()
-            plan_annual = RechargePlan.objects.filter(code="RPL-03").first()
-            stus = list(primary_school.students.all()[:4])
-            if stus and plan_term:
-                StudentRecharge.objects.create(
-                    recharge_id=f"RCG-2026-{random.randint(1000, 4999)}",
-                    student=stus[0],
-                    school=primary_school,
-                    plan=plan_term,
-                    amount=plan_term.price,
-                    minutes_added=plan_term.minutes_allocated,
-                    validity_days_added=plan_term.validity_days,
-                    payment_mode="UPI / Razorpay",
-                    voucher_ref="PAY-RZP-994821A",
-                    status="Successful",
-                    plan_name_cache=plan_term.name
-                )
-            if len(stus) > 1 and plan_annual:
-                StudentRecharge.objects.create(
-                    recharge_id=f"RCG-2026-{random.randint(5000, 9999)}",
-                    student=stus[1],
-                    school=primary_school,
-                    plan=plan_annual,
-                    amount=plan_annual.price,
-                    minutes_added=plan_annual.minutes_allocated,
-                    validity_days_added=plan_annual.validity_days,
-                    payment_mode="UPI / PhonePe",
-                    voucher_ref="PAY-RZP-994822B",
-                    status="Successful",
-                    plan_name_cache=plan_annual.name
-                )
-            self.stdout.write(self.style.SUCCESS("Seeded initial Indian StudentRecharge records."))
-
-        # 8. Seed Status Logs if empty
+        # 6. Seed Status Logs if empty
         if not StudentStatusLog.objects.exists() and primary_school:
             stu_active = Student.objects.filter(code='STU-4001').first()
             stu_inactive = Student.objects.filter(code='STU-4005').first()

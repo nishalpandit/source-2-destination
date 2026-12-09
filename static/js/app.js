@@ -831,21 +831,21 @@
           : D.devices.filter((d) => d.schoolId === 'SCH-1001'),
         searchPlaceholder: 'Search booth name, device ID, student, or hostel wing...',
         filters: [
+          { key: 'allowedGender', label: 'Gender Service', options: ['Male', 'Female', 'All'] },
           { key: 'onlineStatus', label: 'Connectivity', options: ['Online', 'Offline'] },
           { key: 'status', label: 'Assignment', options: ['Active', 'Available'] }
         ],
         exportFilename: 'doon-valley-calling-devices.csv',
         columns: [
           { key: 'deviceName', label: 'Hostel Booth / Device', render: (r) => `<span class="cell-primary">${r.deviceName}</span><span class="cell-sub mono-code">${r.id} · ${r.model}</span>` },
-          { key: 'wingLocation', label: 'Hostel Location' },
-          { key: 'assignedMode', label: 'Assignment Scope', render: (r) => `<span class="fw-semibold text-heading">${r.assignedMode}</span>` },
-          { key: 'enrollmentStatus', label: 'Enrollment', render: (r) => badge(r.enrollmentStatus) },
+          { key: 'allowedGender', label: 'Gender Service', render: (r) => badge(r.genderLabel || r.allowedGender || 'All Genders') },
+          { key: 'assignedMode', label: 'Assigned Students / Scope', render: (r) => `<span class="fw-semibold text-heading">${r.assignedMode}</span>` },
           { key: 'onlineStatus', label: 'Heartbeat', render: (r) => `${badge(r.onlineStatus)}<span class="cell-sub">${r.lastHeartbeat}</span>` },
           { key: 'status', label: 'Status', render: (r) => badge(r.status) }
         ],
         rowActions: (r) => [
-          { label: 'Configure Assignment', icon: 'link', href: `${href('school-admin/device-assignments/assign.html')}?device=${r.id}` },
-          ...(r.isAssigned ? [{ label: 'Unbind / Release Device', icon: 'unlink', href: `${href('school-admin/device-assignments/unassign/')}?device_id=${r.id}`, danger: true }] : []),
+          { label: 'Configure Gender & Students', icon: 'link', href: `${href('school-admin/device-assignments/assign.html')}?device=${r.id}` },
+          ...(r.isAssigned ? [{ label: 'Reset / Release Assignment', icon: 'unlink', href: `${href('school-admin/device-assignments/unassign/')}?device_id=${r.id}`, danger: true }] : []),
           { divider: true },
           { label: r.status === 'Blocked' ? 'Unblock Terminal' : 'Block Terminal', icon: 'shield-ban', danger: r.status !== 'Blocked', onClick: (row, refresh) => toggleRecordStatus(row, refresh, 'device', 'Active', 'Blocked') }
         ]

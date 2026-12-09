@@ -245,7 +245,8 @@ class Student(models.Model):
     # Calling balance & rules
     remaining_minutes = models.PositiveIntegerField(default=120, help_text="Remaining monthly voice calling minutes")
     daily_limit_min = models.PositiveIntegerField(default=15, help_text="Daily calling duration limit in minutes")
-    wallet_balance = models.DecimalField(max_digits=8, decimal_places=2, default=50.00, help_text="Prepaid credit balance (₹)")
+    wallet_balance = models.DecimalField(max_digits=8, decimal_places=2, default=0, help_text="Prepaid credit balance (₹)")
+    wallet_fraction = models.PositiveSmallIntegerField(default=0, editable=False)
     validity_start = models.DateField(default=timezone.now)
     validity_expiry = models.DateField(null=True, blank=True)
 
@@ -262,6 +263,7 @@ class Student(models.Model):
     code_last_used = models.DateTimeField(null=True, blank=True)
     active_session_token = models.CharField(max_length=64, null=True, blank=True, db_index=True)
     session_started_at = models.DateTimeField(null=True, blank=True)
+    session_device_id = models.CharField(max_length=64, blank=True)
 
     status = models.CharField(
         max_length=20,
@@ -630,6 +632,8 @@ class StudentRecharge(models.Model):
     payment_mode = models.CharField(max_length=64, default="Campus Bursar Desk Ledger")
     voucher_ref = models.CharField(max_length=128, blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Successful', db_index=True)
+    payment_reference = models.CharField(max_length=128, unique=True, null=True, blank=True)
+    seconds_added = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
 
     class Meta:
@@ -707,6 +711,33 @@ class CallRecord(models.Model):
         return f"{self.call_id} · {self.student.name} -> {self.destination_number} ({self.duration_seconds}s)"
 
 
+class CallingSession(models.Model):
+    """An authorized attempt and its immutable billing terms."""
+
+    call_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='calling_sessions')
+    school = models.ForeignKey(School, on_delete=models.CASCADE)
+    device_id = models.CharField(max_length=64)
+    destination = models.CharField(max_length=32)
+    gateway_reference = models.CharField(max_length=128, null=True, unique=True)
+    billing_type = models.CharField(max_length=20, choices=RechargePlan.PLAN_TYPE_CHOICES)
+    rate = models.DecimalField(max_digits=6, decimal_places=2)
+    allowed_seconds = models.PositiveIntegerField()
+    start_by = models.DateTimeField(db_index=True)
+    policy_deadline = models.DateTimeField(null=True)
+    connected_at = models.DateTimeField(null=True)
+    disconnect_at = models.DateTimeField(null=True)
+    ended_at = models.DateTimeField(null=True)
+    duration_seconds = models.PositiveIntegerField(default=0)
+    charged_amount = models.DecimalField(max_digits=8, decimal_places=2, default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['student'], condition=models.Q(ended_at__isnull=True),
+                                    name='one_pending_call_per_student'),
+        ]
+
+
 class KioskDevice(models.Model):
     """
     Hostel Calling Booth & Android Enterprise Dedicated Kiosk Device.
@@ -717,8 +748,14 @@ class KioskDevice(models.Model):
         ('Maintenance', 'Maintenance'),
     ]
     ASSIGNMENT_TYPE_CHOICES = [
-        ('Student', 'Dedicated Student Handset (1-to-1)'),
-        ('Warden', 'Hostel Warden Handset (1-to-1)'),
+        ('Shared', 'Shared / Gender-Based Kiosk'),
+        ('Student', 'Assigned Student(s)'),
+        ('Warden', 'Hostel Warden Handset'),
+    ]
+    GENDER_CHOICES = [
+        ('All', 'All Genders'),
+        ('Male', 'Male Only'),
+        ('Female', 'Female Only'),
     ]
 
     device_id = models.CharField(max_length=64, unique=True, db_index=True, help_text="e.g. DEV-BOOTH-01")
@@ -739,7 +776,20 @@ class KioskDevice(models.Model):
         null=True,
         blank=True,
         related_name='assigned_devices',
-        help_text="Student for 1-to-1 dedicated device binding"
+        help_text="Legacy single-student reference (prefer assigned_students M2M)"
+    )
+    assigned_students = models.ManyToManyField(
+        'Student',
+        blank=True,
+        related_name='assigned_devices_multi',
+        help_text="Multiple students permitted to use this device"
+    )
+    allowed_gender = models.CharField(
+        max_length=16,
+        choices=GENDER_CHOICES,
+        default='All',
+        db_index=True,
+        help_text="Gender service restriction: Male Only, Female Only, or All Genders"
     )
     assigned_warden = models.ForeignKey(
         'HostelWarden',
@@ -747,13 +797,13 @@ class KioskDevice(models.Model):
         null=True,
         blank=True,
         related_name='assigned_devices',
-        help_text="Hostel warden for 1-to-1 device binding"
+        help_text="Hostel warden supervising this handset"
     )
     assignment_type = models.CharField(
         max_length=20,
         choices=ASSIGNMENT_TYPE_CHOICES,
-        default='Student',
-        help_text="Dedicated 1-to-1 Student Phone vs Hostel Warden Handset"
+        default='Shared',
+        help_text="Shared / Gender-Based, Specific Assigned Students, or Hostel Warden Handset"
     )
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Online', db_index=True)
     last_heartbeat = models.DateTimeField(default=timezone.now)
@@ -766,24 +816,21 @@ class KioskDevice(models.Model):
         ]
 
     def __str__(self):
-        if self.assigned_student:
-            target = f" -> {self.assigned_student.name}"
+        cnt = self.assigned_students.count() if self.pk else 0
+        if cnt > 0:
+            target = f" -> {cnt} Students ({self.allowed_gender})"
+        elif self.assigned_student:
+            target = f" -> {self.assigned_student.name} ({self.allowed_gender})"
         elif self.assigned_warden:
-            target = f" -> Warden {self.assigned_warden.name}"
+            target = f" -> Warden {self.assigned_warden.name} ({self.allowed_gender})"
         else:
-            target = f" ({self.hostel_block})"
+            target = f" ({self.hostel_block} · {self.allowed_gender})"
         return f"{self.device_id} · {self.name}{target} [{self.status}]"
 
     @property
     def is_available(self):
-        """Check if device is enrolled, online, and not currently assigned."""
-        if self.status != 'Online':
-            return False
-        if self.assignment_type == 'Student' and self.assigned_student is not None:
-            return False
-        if self.assignment_type == 'Warden' and self.assigned_warden is not None:
-            return False
-        return True
+        """Check if device is enrolled and online (shared/multi-student devices remain available)."""
+        return self.status == 'Online'
 
 
 class DeviceAssignment(models.Model):

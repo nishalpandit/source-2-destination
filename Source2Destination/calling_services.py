@@ -5,16 +5,16 @@ import math
 import re
 import uuid
 from datetime import datetime, time, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from django.utils import timezone
 from django.db import transaction
-from django.db.models import Sum, Q
+from django.db.models import Q
 from .models import (
     School, Student, Guardian, GlobalDurationRule, CampusDurationRule,
     CallingScheduleRule, StudentScheduleException, GlobalValidityRule,
     RechargePlan, StudentRecharge, ValidityExtensionLog,
-    CallRecord, PlatformSetting, SystemAuditLog
+    CallRecord, CallingSession, KioskDevice, PlatformSetting
 )
 
 
@@ -50,10 +50,14 @@ class CallingDurationEngine:
     SCHOOL_SCOPE = 'School-Wide Default'
 
     @classmethod
-    def campus_limits(cls, school, global_rule):
-        rule = CampusDurationRule.objects.filter(
+    def campus_rule(cls, school):
+        return CampusDurationRule.objects.filter(
             school=school, scope=cls.SCHOOL_SCOPE, academic_class__isnull=True
         ).order_by('pk').first()
+
+    @classmethod
+    def campus_limits(cls, school, global_rule):
+        rule = cls.campus_rule(school)
         daily_cap = min(global_rule.max_daily_student_cap,
                         school.daily_duration_cap or global_rule.max_daily_student_cap)
         per_call = rule.max_call_duration if rule else global_rule.default_call_duration
@@ -87,15 +91,20 @@ class CallingDurationEngine:
             return timezone.get_default_timezone()
 
     @classmethod
-    def minutes_used_today(cls, student):
-        school_timezone = cls._school_tz(student)
-        today = timezone.localdate(timezone=school_timezone)
-        start = datetime.combine(today, time.min, tzinfo=school_timezone)
-        end = datetime.combine(today + timedelta(days=1), time.min, tzinfo=school_timezone)
-        return CallRecord.objects.filter(
+    def seconds_used_today(cls, student):
+        zone = cls._school_tz(student)
+        today = timezone.localdate(timezone=zone)
+        start = datetime.combine(today, time.min, tzinfo=zone)
+        end = datetime.combine(today + timedelta(days=1), time.min, tzinfo=zone)
+        records = CallRecord.objects.filter(
             school=student.school, student=student, start_time__gte=start, start_time__lt=end,
             call_status='Completed',
-        ).aggregate(total=Sum('minutes_deducted'))['total'] or 0
+        ).values_list('duration_seconds', 'minutes_deducted')
+        return sum(seconds or minutes * 60 for seconds, minutes in records)
+
+    @classmethod
+    def minutes_used_today(cls, student):
+        return round(cls.seconds_used_today(student) / 60, 2)
 
     @classmethod
     def calls_made_this_week(cls, student):
@@ -107,7 +116,7 @@ class CallingDurationEngine:
         return CallRecord.objects.filter(
             school=student.school, student=student, start_time__gte=start, start_time__lt=end,
             call_status='Completed',
-        ).count()
+        ).exclude(call_id__startswith='SOS-').count()
 
     @classmethod
     def resolve_limits(cls, student):
@@ -115,7 +124,7 @@ class CallingDurationEngine:
         school = student.school if student else None
         frequency_type = getattr(school, 'calling_frequency_type', 'daily') if school else 'daily'
         billing_plan_type = getattr(school, 'billing_plan_type', 'validity') if school else 'validity'
-        auto_cutoff = getattr(school, 'auto_cutoff_minutes', 5) if school else 5
+        auto_cutoff = 5
         weekly_call_limit = getattr(school, 'weekly_call_limit', 1) if school else 1
         weekly_max_duration = getattr(school, 'weekly_max_call_duration', 10) if school else 10
         rate_per_minute = float(getattr(school, 'rate_per_minute', 1) or 1)
@@ -124,7 +133,12 @@ class CallingDurationEngine:
         daily_cap = global_rule.max_daily_student_cap
 
         if school:
-            max_call_cap, daily_cap = cls.campus_limits(school, global_rule)
+            if frequency_type == 'weekly':
+                campus_rule = cls.campus_rule(school)
+                if campus_rule:
+                    max_call_cap = min(max_call_cap, campus_rule.max_call_duration)
+            else:
+                max_call_cap, daily_cap = cls.campus_limits(school, global_rule)
             class_rule = cls.class_rule(school, student.class_name)
             if class_rule:
                 max_call_cap = min(max_call_cap, class_rule.max_call_duration)
@@ -141,19 +155,15 @@ class CallingDurationEngine:
         if billing_plan_type == 'validity' and auto_cutoff:
             per_call_cap = min(per_call_cap, auto_cutoff)
 
-        available_minutes = student.remaining_minutes if student else 0
+        available_seconds = RechargeService.available_seconds(student) if student else 0
+        effective_seconds = per_call_cap * 60
         if billing_plan_type == 'pay_per_minute':
-            effective_call_max = min(per_call_cap, available_minutes)
-        else:
-            effective_call_max = per_call_cap
+            effective_seconds = min(effective_seconds, available_seconds)
 
-        if frequency_type == 'daily' and student:
-            daily_used = cls.minutes_used_today(student)
-            daily_remaining = max(0, daily_cap - daily_used)
-            effective_call_max = min(effective_call_max, daily_remaining)
-        else:
-            daily_used = 0
-            daily_remaining = per_call_cap
+        daily_used_seconds = cls.seconds_used_today(student) if frequency_type == 'daily' and student else 0
+        daily_remaining_seconds = max(0, daily_cap * 60 - daily_used_seconds)
+        if frequency_type == 'daily':
+            effective_seconds = min(effective_seconds, daily_remaining_seconds)
 
         calls_this_week = cls.calls_made_this_week(student) if student else 0
         weekly_calls_remaining = max(0, weekly_call_limit - calls_this_week)
@@ -166,15 +176,18 @@ class CallingDurationEngine:
             "billing_plan_type": billing_plan_type,
             "auto_cutoff_minutes": auto_cutoff,
             "rate_per_minute": rate_per_minute,
-            "effective_per_call_limit": max(0, effective_call_max),
+            "effective_per_call_limit": round(effective_seconds / 60, 2),
+            "effective_call_seconds": effective_seconds,
             "effective_daily_cap": daily_cap,
-            "daily_used": daily_used,
-            "daily_remaining": daily_remaining,
+            "daily_used": round(daily_used_seconds / 60, 2),
+            "daily_remaining": round(daily_remaining_seconds / 60, 2),
+            "daily_remaining_seconds": daily_remaining_seconds,
             "weekly_call_limit": weekly_call_limit,
             "weekly_max_call_duration": weekly_max_duration,
             "calls_this_week": calls_this_week,
             "weekly_calls_remaining": weekly_calls_remaining,
-            "remaining_minutes": available_minutes,
+            "remaining_minutes": round(available_seconds / 60, 2) if billing_plan_type == "pay_per_minute" else (student.remaining_minutes if student else 0),
+            "remaining_seconds": available_seconds if billing_plan_type == "pay_per_minute" else None,
         }
 
 
@@ -212,7 +225,7 @@ class CallingScheduleEngine:
         Returns (is_allowed: bool, reason: str, window_type: str)
         """
         if check_dt is None:
-            check_dt = timezone.localtime()
+            check_dt = timezone.localtime(timezone=CallingDurationEngine._school_tz(student))
 
         current_day = cls.DAY_ABBREVIATIONS[check_dt.weekday()]
         previous_day = cls.DAY_ABBREVIATIONS[(check_dt.weekday() - 1) % 7]
@@ -304,7 +317,7 @@ class CallingScheduleEngine:
                 schedules = global_qs
 
         if not schedules.exists():
-            if time(17, 0) <= current_time <= time(21, 0):
+            if time(17, 0) <= current_time < time(21, 0):
                 return True, "Within regular evening hostel calling hours.", "allowed"
             return False, "Calling disallowed outside evening hostel window (17:00 – 21:00).", "restricted"
 
@@ -380,83 +393,96 @@ class ValidityService:
 
 
 class RechargeService:
-    """Handles Validity-Based Plan activations and Pay-Per-Minute usage top-ups."""
+    """Apply verified credits using one balance, down to fractions of a paise."""
+
+    @staticmethod
+    def balance_units(student):
+        # Sixty units per paise allows exact per-second charges at any two-decimal rate.
+        return int(student.wallet_balance * 100) * 60 + student.wallet_fraction
+
     @classmethod
-    def process_recharge(
-        cls,
-        student,
-        plan=None,
-        amount=None,
-        validity_days=None,
-        plan_type=None,
-        payment_mode="Campus Bursar Desk Ledger",
-        voucher_ref="",
-        status="Successful",
-    ):
-        """
-        Applies a student recharge:
-        - Validity-Based Plan ('validity'): extends student.validity_expiry (no per-minute deduction).
-        - Pay-Per-Minute Plan ('pay_per_minute'): credits minutes (₹1 = 1 minute by default) and wallet_balance.
-        """
-        today = timezone.now().date()
+    def available_seconds(cls, student, rate=None):
+        rate = student.school.rate_per_minute if rate is None else rate
+        paise_per_minute = int(rate * 100)
+        return cls.balance_units(student) // paise_per_minute if paise_per_minute > 0 else 0
+
+    @classmethod
+    def set_balance(cls, student, units):
+        paise, student.wallet_fraction = divmod(units, 60)
+        student.wallet_balance = Decimal(paise) / 100
+        student.remaining_minutes = cls.available_seconds(student) // 60
+        student.save(update_fields=['wallet_balance', 'wallet_fraction', 'remaining_minutes'])
+
+    @classmethod
+    @transaction.atomic
+    def process_recharge(cls, student, plan=None, amount=None, validity_days=None, plan_type=None,
+                         payment_mode="Campus Bursar Desk Ledger", voucher_ref="", payment_reference=None):
+        student = Student.objects.select_for_update().select_related('school').get(pk=student.pk)
         school = student.school
-        resolved_type = plan_type or (plan.plan_type if plan else getattr(school, 'billing_plan_type', 'validity'))
+        billing_type = plan_type or (plan.plan_type if plan else school.billing_plan_type)
+        try:
+            value = Decimal(str(amount if amount is not None else plan.price if plan else 0))
+            if not value.is_finite() or value < 0 or value > Decimal('999999.99') or value != value.quantize(Decimal('0.01')):
+                raise ValueError
+        except (InvalidOperation, ValueError):
+            raise ValueError('Enter a valid recharge amount.') from None
+        if payment_reference:
+            existing = StudentRecharge.objects.filter(payment_reference=payment_reference).first()
+            if existing:
+                if (existing.student_id != student.pk or existing.plan_id != getattr(plan, 'pk', None)
+                        or existing.amount != value):
+                    raise ValueError('Payment reference is already linked to a different recharge.')
+                return existing
+        if billing_type != school.billing_plan_type:
+            raise ValueError('The recharge type must match the school billing policy.')
+        if plan and (plan.status != 'Active' or plan.school_id not in (None, school.pk)
+                     or plan.plan_type != billing_type):
+            raise ValueError('This plan is unavailable for the student.')
+        if plan and value != plan.price:
+            raise ValueError('Payment amount does not match the selected plan.')
+        if payment_reference and value <= 0:
+            raise ValueError('Online payments must have a positive amount.')
 
-        if plan:
-            recharge_amount = Decimal(str(amount if amount is not None else plan.price))
-            days_to_add = int(validity_days if validity_days is not None else plan.validity_days)
-            if resolved_type == 'pay_per_minute':
-                rate = Decimal(str(getattr(school, 'rate_per_minute', 1) or 1))
-                mins_to_add = int(plan.minutes_allocated or (recharge_amount / rate if rate > 0 else recharge_amount))
-            else:
-                mins_to_add = 0
-            plan_name = plan.name
+        seconds_added = days = 0
+        if billing_type == 'pay_per_minute':
+            rate = int(school.rate_per_minute * 100)
+            units = int(value * 100) * 60
+            balance = cls.balance_units(student) + units
+            if rate <= 0 or units < rate or balance >= 100000000 * 60:
+                raise ValueError('Top-up must buy at least one second and fit in the wallet.')
+            seconds_added = balance // rate - cls.available_seconds(student)
+            cls.set_balance(student, balance)
+        elif billing_type == 'validity':
+            try:
+                days = int(plan.validity_days if plan else validity_days or school.default_validity_days)
+            except (TypeError, ValueError):
+                raise ValueError('Enter a valid plan duration.') from None
+            if not 1 <= days <= 365:
+                raise ValueError('Validity must be between 1 and 365 days.')
+            today = timezone.localdate(timezone=CallingDurationEngine._school_tz(student))
+            base = max(student.validity_expiry or today - timedelta(days=1), today - timedelta(days=1))
+            student.validity_expiry = base + timedelta(days=days)
+            student.save(update_fields=['validity_expiry'])
         else:
-            recharge_amount = Decimal(str(amount or 0))
-            if resolved_type == 'pay_per_minute':
-                rate = Decimal(str(getattr(school, 'rate_per_minute', 1) or 1))
-                mins_to_add = int(recharge_amount / rate) if rate > 0 else int(recharge_amount)
-                days_to_add = int(validity_days or 0)
-                plan_name = f"Pay-Per-Minute Top-Up (₹{int(recharge_amount)} = {mins_to_add} mins)"
-            else:
-                mins_to_add = 0
-                days_to_add = int(validity_days if validity_days is not None else (getattr(school, 'default_validity_days', 30) or 30))
-                plan_name = f"Validity Plan ({days_to_add} Days)"
+            raise ValueError('Unsupported billing type.')
 
-        with transaction.atomic():
-            update_fields = ['status', 'code_status']
-            if days_to_add > 0:
-                base_date = student.validity_expiry if (student.validity_expiry and student.validity_expiry >= today) else today
-                student.validity_expiry = base_date + timedelta(days=days_to_add)
-                update_fields.append('validity_expiry')
+        recharge_id = f"RCG-{uuid.uuid4().hex.upper()}"
+        return StudentRecharge.objects.create(
+            recharge_id=recharge_id, student=student, school=school, plan=plan, plan_type=billing_type,
+            plan_name_cache=plan.name if plan else (
+                f'Validity Plan ({days} days)' if days else 'Pay-Per-Minute Top-Up'
+            ),
+            amount=value, minutes_added=seconds_added // 60, seconds_added=seconds_added,
+            validity_days_added=days, payment_mode=payment_mode, voucher_ref=voucher_ref or recharge_id,
+            payment_reference=payment_reference,
+        )
 
-            if mins_to_add > 0:
-                student.remaining_minutes += mins_to_add
-                student.wallet_balance = (student.wallet_balance or Decimal('0.00')) + recharge_amount
-                update_fields.extend(['remaining_minutes', 'wallet_balance'])
 
-            student.status = 'Active'
-            student.code_status = 'Active'
-            student.save(update_fields=update_fields)
-
-            recharge_id = f"RCG-{student.school.code[:3] if student.school else 'S2D'}-{timezone.now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:3].upper()}"
-
-            recharge = StudentRecharge.objects.create(
-                recharge_id=recharge_id,
-                student=student,
-                school=student.school,
-                plan=plan,
-                plan_type=resolved_type,
-                plan_name_cache=plan_name,
-                amount=recharge_amount,
-                minutes_added=mins_to_add,
-                validity_days_added=days_to_add,
-                payment_mode=payment_mode,
-                voucher_ref=voucher_ref or recharge_id,
-                status=status
-            )
-
-        return recharge
+def validity_deadline(student):
+    if student.validity_expiry:
+        return datetime.combine(student.validity_expiry + timedelta(days=1), time.min,
+                                tzinfo=CallingDurationEngine._school_tz(student))
+    return None
 
 
 class CallAuthorizationEngine:
@@ -477,25 +503,19 @@ class CallAuthorizationEngine:
             if not session_token or not student.active_session_token or student.active_session_token != session_token:
                 return False, 0, "Session expired: Student must log in again to make a call."
 
-        if student.status != 'Active' or student.code_status == 'Suspended':
+        if student.status != 'Active' or student.code_status != 'Active' or student.school.status != 'Active':
             return False, 0, "Access denied: Student account is suspended or inactive. Contact school admin."
 
         school = student.school
         billing_type = getattr(school, 'billing_plan_type', 'validity') if school else 'validity'
         frequency_type = getattr(school, 'calling_frequency_type', 'daily') if school else 'daily'
 
-        # Plan Type check
         if billing_type == 'validity':
-            validity = ValidityService.evaluate(student)
-            if not validity["is_usable"]:
-                return False, 0, "Validity expired: Validity-Based Plan has expired. Recharge required."
-        else:
-            if (student.remaining_minutes or 0) <= 0:
-                return False, 0, "Balance exhausted: Pay-Per-Minute balance is ₹0 / 0 mins. Recharge required."
-            if student.validity_expiry:
-                validity = ValidityService.evaluate(student)
-                if not validity["is_usable"]:
-                    return False, 0, "Account validity expired. Contact school administrator."
+            expiry = validity_deadline(student)
+            if expiry is None or expiry <= timezone.now():
+                return False, 0, "No active validity plan. Recharge required."
+        elif RechargeService.available_seconds(student) <= 0:
+            return False, 0, "Balance exhausted. Recharge required."
 
         # Guardian whitelist check
         clean_dialed = "".join(filter(str.isdigit, str(dialed_number)))
@@ -515,7 +535,13 @@ class CallAuthorizationEngine:
 
         is_whitelisted = False
         for auth_num in authorized_numbers:
-            if auth_num and (clean_dialed == auth_num or clean_dialed.endswith(auth_num[-10:]) or auth_num.endswith(clean_dialed[-10:])):
+            equivalent_indian_number = (
+                school.country == 'India' and len(clean_dialed) in (10, 12) and len(auth_num) in (10, 12)
+                and clean_dialed[-10:] == auth_num[-10:]
+                and (len(clean_dialed) == 10 or clean_dialed.startswith('91'))
+                and (len(auth_num) == 10 or auth_num.startswith('91'))
+            )
+            if len(clean_dialed) >= 10 and (clean_dialed == auth_num or equivalent_indian_number):
                 is_whitelisted = True
                 break
 
@@ -533,185 +559,178 @@ class CallAuthorizationEngine:
             if dur_limits['weekly_calls_remaining'] <= 0:
                 return False, 0, f"Weekly calling limit reached ({dur_limits['weekly_call_limit']} call(s)/week allowed)."
         else:
-            if dur_limits['daily_remaining'] <= 0:
+            if dur_limits['daily_remaining_seconds'] <= 0:
                 return False, 0, f"Daily calling limit reached ({dur_limits['effective_daily_cap']} mins/day). Calling resumes tomorrow."
 
-        effective_minutes = dur_limits['effective_per_call_limit']
-        if effective_minutes <= 0:
-            return False, 0, "Duration limit reached: No calling minutes remaining. Recharge required."
-
-        max_seconds = effective_minutes * 60
-        return True, max_seconds, f"Authorized: Call granted for up to {effective_minutes} minutes ({window_type})."
+        seconds = dur_limits['effective_call_seconds']
+        if seconds <= 0:
+            return False, 0, "No calling time remaining."
+        return True, seconds, "Call authorized."
 
 
 class CallSessionManager:
-    """Coordinates call session start, end, balance deductions, and post-call auto-logout."""
-    @classmethod
-    def _resolve_recipient_name(cls, student, dialed_number):
-        clean_dialed = "".join(filter(str.isdigit, str(dialed_number)))
-        if student.primary_phone and clean_dialed.endswith("".join(filter(str.isdigit, student.primary_phone))[-10:]):
-            return student.guardian_name or "Primary Guardian"
-        if student.secondary_phone and clean_dialed.endswith("".join(filter(str.isdigit, student.secondary_phone))[-10:]):
-            return "Secondary Guardian"
-        for g in student.guardian_contacts.filter(status='Active'):
-            if g.father_phone and clean_dialed.endswith("".join(filter(str.isdigit, g.father_phone))[-10:]):
-                return f"Father ({g.name})" if g.name else "Father"
-            if g.mother_phone and clean_dialed.endswith("".join(filter(str.isdigit, g.mother_phone))[-10:]):
-                return f"Mother ({g.name})" if g.name else "Mother"
-            if g.emergency_phone and clean_dialed.endswith("".join(filter(str.isdigit, g.emergency_phone))[-10:]):
-                return f"Emergency ({g.name})" if g.name else "Emergency Contact"
-        return "Parent / Guardian"
+    """Reserve a single attempt, enforce its deadline, and settle it once."""
+
+    @staticmethod
+    def policy_deadline(student, now, seconds):
+        zone = CallingDurationEngine._school_tz(student)
+        local = now.astimezone(zone)
+        school = student.school
+        midnight = datetime.combine(local.date() + timedelta(days=1), time.min, tzinfo=zone)
+        horizon = now + timedelta(seconds=seconds + 60)
+        deadlines = [horizon]
+        if school.calling_frequency_type == 'daily' or local.weekday() == 6:
+            deadlines.append(midnight)
+        if school.billing_plan_type == 'validity':
+            deadlines.append(validity_deadline(student))
+
+        # Re-evaluate the schedule at transitions the call could reach.
+        windows = CallingScheduleRule.objects.filter(is_active=True).filter(
+            Q(school=school) | Q(school__isnull=True, franchise_id=school.franchise_id)
+            | Q(school__isnull=True, franchise__isnull=True)
+        ).values_list('start_time', 'end_time')
+        edges = {time(17), time(21)}
+        for start, end in windows:
+            edges.update((start, end))
+        for window in StudentScheduleException.objects.filter(
+            student=student, valid_until__gte=local.date()
+        ).values_list('allowed_window', flat=True):
+            for hour, minute in re.findall(r'(\d{1,2}):(\d{2})', window):
+                if int(hour) < 24 and int(minute) < 60:
+                    edges.add(time(int(hour), int(minute)))
+        for edge in sorted(edges):
+            for day in (local.date(), local.date() + timedelta(days=1)):
+                candidate = datetime.combine(day, edge, tzinfo=zone)
+                if now < candidate < min(deadlines) and not CallingScheduleEngine.is_call_allowed(student, candidate)[0]:
+                    deadlines.append(candidate)
+        if now < midnight < min(deadlines) and not CallingScheduleEngine.is_call_allowed(student, midnight)[0]:
+            deadlines.append(midnight)
+        return min(deadlines)
+
+    @staticmethod
+    def open_calls(student, now):
+        pending = CallingSession.objects.filter(student=student, ended_at__isnull=True)
+        pending.filter(connected_at__isnull=True, start_by__lte=now).update(ended_at=now)
+        return pending
 
     @classmethod
-    def initiate_session(cls, student_code_or_obj, dialed_number, device_id="Kiosk Booth", session_token=None, enforce_session=False):
-        """
-        Validates calling permissions via CallAuthorizationEngine and provisions a call session token.
-        """
-        if isinstance(student_code_or_obj, Student):
-            student = student_code_or_obj
-        else:
-            student = Student.objects.filter(
-                Q(code=student_code_or_obj) | Q(calling_code=student_code_or_obj)
-            ).select_related('school').first()
-
-        if not student:
-            return {
-                "authorized": False,
-                "reason": "Student authentication failed: Invalid calling code.",
-                "session_token": None,
-                "max_allowed_seconds": 0
-            }
-
-        platform_settings = PlatformSetting.get_settings()
-        if platform_settings.maintenance_mode:
-            return {
-                "authorized": False,
-                "reason": "Campus telecom gateway is currently in scheduled maintenance mode.",
-                "session_token": None,
-                "max_allowed_seconds": 0
-            }
-
-        authorized, max_seconds, reason = CallAuthorizationEngine.authorize_call(
-            student, dialed_number, session_token=session_token, enforce_session=enforce_session
-        )
+    @transaction.atomic
+    def initiate_session(cls, student_code, dialed_number, device_id, session_token):
+        student = Student.objects.select_for_update().select_related('school').filter(
+            Q(code=student_code) | Q(calling_code=student_code)
+        ).first() if student_code else None
+        now = timezone.now()
+        if (not student or not session_token or student.active_session_token != session_token
+                or student.session_device_id != device_id or not student.session_started_at
+                or student.session_started_at <= now - timedelta(minutes=15)):
+            return {"authorized": False, "reason": "Session expired: sign in again."}
+        device = KioskDevice.objects.filter(device_id=device_id, school_id=student.school_id).first()
+        if (not device or device.status == 'Maintenance'
+                or (device.assignment_type == 'Student' and device.assigned_student_id != student.pk)):
+            return {"authorized": False, "reason": "Session expired: device assignment changed."}
+        if cls.open_calls(student, now).exists():
+            return {"authorized": False, "reason": "A call is already in progress."}
+        if PlatformSetting.get_settings().maintenance_mode:
+            return {"authorized": False, "reason": "Calling is temporarily unavailable."}
+        digits = ''.join(filter(str.isdigit, dialed_number))
+        if not 10 <= len(digits) <= 15:
+            return {"authorized": False, "reason": "Invalid destination number."}
+        authorized, seconds, reason = CallAuthorizationEngine.authorize_call(student, digits)
         if not authorized:
-            return {
-                "authorized": False,
-                "reason": reason,
-                "session_token": None,
-                "max_allowed_seconds": 0
-            }
+            return {"authorized": False, "reason": reason}
 
-        dur_limits = CallingDurationEngine.resolve_limits(student)
-        call_token = student.active_session_token or f"SESS-{uuid.uuid4().hex[:12].upper()}"
-        recipient_name = cls._resolve_recipient_name(student, dialed_number)
-
+        deadline = cls.policy_deadline(student, now, seconds)
+        seconds = min(seconds, int((deadline - now).total_seconds()))
+        if seconds <= 0:
+            return {"authorized": False, "reason": "The calling window has closed."}
+        destination = f'+{digits}' if dialed_number.startswith('+') else digits
+        session = CallingSession.objects.create(
+            student=student, school=student.school, device_id=device_id, destination=destination,
+            billing_type=student.school.billing_plan_type, rate=student.school.rate_per_minute,
+            allowed_seconds=seconds, start_by=min(deadline, now + timedelta(seconds=60)), policy_deadline=deadline,
+        )
+        student.active_session_token = None
+        student.session_started_at = None
+        student.session_device_id = ''
+        student.save(update_fields=['active_session_token', 'session_started_at', 'session_device_id'])
         return {
-            "authorized": True,
-            "session_token": call_token,
-            "student_id": student.id,
-            "student_code": student.code,
-            "student_name": student.name,
-            "school_id": student.school.id if student.school else None,
-            "school_name": student.school.name if student.school else "",
-            "recipient_name": recipient_name,
-            "dialed_number": dialed_number,
-            "device_id": device_id,
-            "max_allowed_seconds": max_seconds,
-            "low_balance_warn_sec": dur_limits.get("low_balance_warn_sec", 60),
-            "remaining_minutes": student.remaining_minutes,
-            "billing_plan_type": dur_limits.get("billing_plan_type"),
-            "calling_frequency_type": dur_limits.get("calling_frequency_type"),
-            "reason": reason,
+            "authorized": True, "call_id": str(session.call_id), "max_seconds": seconds,
+            "start_by": session.start_by.isoformat(), "destination": destination,
+            "billing_plan_type": session.billing_type, "calling_frequency_type": student.school.calling_frequency_type,
         }
 
     @classmethod
-    def terminate_session(cls, student_code_or_obj, dialed_number, duration_seconds,
-                          termination_reason="Completed", device_id="Kiosk Booth",
-                          audio_recording_url=""):
-        """
-        Atomically wraps up a call session:
-        - Calculates minutes used = ceil(duration_seconds / 60)
-        - Under Pay-Per-Minute Plan: deducts ₹rate/min from wallet_balance and minutes from remaining_minutes
-        - Under Validity-Based Plan: keeps wallet untouched (tracks daily/weekly limits via CallRecord)
-        - Expires the student's login session (active_session_token = None) so re-login is mandatory
-        """
-        if isinstance(student_code_or_obj, Student):
-            student = student_code_or_obj
-        else:
-            student = Student.objects.filter(
-                Q(code=student_code_or_obj) | Q(calling_code=student_code_or_obj)
-            ).select_related('school').first()
+    @transaction.atomic
+    def prepare(cls, call_id, gateway_reference):
+        session = CallingSession.objects.select_for_update().get(call_id=call_id)
+        now = timezone.now()
+        if session.ended_at or session.connected_at or now >= session.start_by:
+            raise ValueError('Call authorization has expired.')
+        if session.gateway_reference and session.gateway_reference != gateway_reference:
+            raise ValueError('Call authorization was already claimed.')
+        if not session.gateway_reference:
+            session.gateway_reference = gateway_reference
+            session.save(update_fields=['gateway_reference'])
+        return session
 
-        if not student:
-            return {"success": False, "error": "Student not found"}
+    @classmethod
+    @transaction.atomic
+    def connect(cls, call_id, gateway_reference):
+        session = CallingSession.objects.select_for_update().get(call_id=call_id)
+        now = timezone.now()
+        if session.gateway_reference != gateway_reference:
+            raise ValueError('Call authorization belongs to a different gateway reference.')
+        if session.ended_at or (not session.connected_at and now >= session.start_by):
+            raise ValueError('Call authorization has expired.')
+        if not session.connected_at:
+            session.connected_at = now
+            session.disconnect_at = min(session.policy_deadline, now + timedelta(seconds=session.allowed_seconds))
+            session.save(update_fields=['connected_at', 'disconnect_at'])
+        seconds = int((session.disconnect_at - now).total_seconds())
+        if seconds <= 0:
+            raise ValueError('The call deadline has passed.')
+        return session, seconds
 
-        minutes_used = math.ceil(duration_seconds / 60) if duration_seconds > 0 else 0
-
-        with transaction.atomic():
-            stu = Student.objects.select_for_update().get(pk=student.pk)
-            school = stu.school
-            billing_type = getattr(school, 'billing_plan_type', 'validity') if school else 'validity'
-            rate = Decimal(str(getattr(school, 'rate_per_minute', 1) or 1)) if school else Decimal('1.00')
-
-            previous_balance = stu.remaining_minutes
-            minutes_to_deduct = minutes_used if billing_type == 'pay_per_minute' else 0
-            amount_deducted = (rate * Decimal(minutes_to_deduct)) if billing_type == 'pay_per_minute' else Decimal('0.00')
-
-            if billing_type == 'pay_per_minute' and minutes_to_deduct > 0:
-                stu.remaining_minutes = max(0, stu.remaining_minutes - minutes_to_deduct)
-                stu.wallet_balance = max(Decimal('0.00'), (stu.wallet_balance or Decimal('0.00')) - amount_deducted)
-
-            # Automatic logout after every call: invalidate session token
-            stu.active_session_token = None
-            stu.session_started_at = None
-            stu.save(update_fields=['remaining_minutes', 'wallet_balance', 'active_session_token', 'session_started_at'])
-
-            recipient_name = cls._resolve_recipient_name(stu, dialed_number)
-            call_type = 'Guardian'
-            if 'Father' in recipient_name or stu.guardian_relation == 'Father':
-                call_type = 'Father'
-            elif 'Mother' in recipient_name or stu.guardian_relation == 'Mother':
-                call_type = 'Mother'
-            elif 'Emergency' in recipient_name:
-                call_type = 'Emergency'
-
-            call_id = f"CAL-{timezone.now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:4].upper()}"
-            record = CallRecord.objects.create(
-                call_id=call_id,
-                school=stu.school,
-                student=stu,
-                destination_number=dialed_number,
-                call_type=call_type,
-                device_id=device_id,
-                start_time=timezone.now() - timedelta(seconds=duration_seconds),
-                end_time=timezone.now(),
-                duration_seconds=duration_seconds,
-                minutes_deducted=minutes_used,
-                call_status=termination_reason,
-                audio_recording_url=audio_recording_url
+    @classmethod
+    @transaction.atomic
+    def terminate_session(cls, call_id, gateway_reference, duration_seconds, reason):
+        # Use the same lock order as authorization and recharge.
+        session = CallingSession.objects.get(call_id=call_id)
+        student = Student.objects.select_for_update().select_related('school').get(pk=session.student_id)
+        session = CallingSession.objects.select_for_update().get(pk=session.pk)
+        if session.gateway_reference != gateway_reference:
+            raise ValueError('Call authorization belongs to a different gateway reference.')
+        if not session.ended_at:
+            now = timezone.now()
+            start = session.connected_at
+            permitted = int((min(now, session.disconnect_at) - start).total_seconds()) if start else 0
+            if duration_seconds > 0 and not start:
+                raise ValueError('No connection event exists for this call.')
+            seconds = min(duration_seconds, max(0, permitted))
+            if session.billing_type == 'pay_per_minute' and seconds:
+                units = seconds * int(session.rate * 100)
+                previous = student.wallet_balance
+                balance = RechargeService.balance_units(student)
+                RechargeService.set_balance(student, max(0, balance - units))
+                session.charged_amount = previous - student.wallet_balance
+            session.duration_seconds = seconds
+            session.ended_at = now
+            session.save(update_fields=['duration_seconds', 'ended_at', 'charged_amount'])
+            CallRecord.objects.create(
+                call_id=str(session.call_id), school_id=session.school_id, student=student,
+                destination_number=session.destination, device_id=session.device_id,
+                start_time=start or now, end_time=start + timedelta(seconds=seconds) if start else now,
+                duration_seconds=seconds, minutes_deducted=math.ceil(seconds / 60),
+                call_status='Completed' if start else ('Busy' if reason == 'Busy' else 'No Answer'),
+                call_type='Mother' if session.destination.endswith(student.secondary_phone[-10:])
+                and student.secondary_phone else 'Guardian',
             )
-
-            platform_settings = PlatformSetting.get_settings()
-            threshold = platform_settings.low_balance_threshold_minutes
-            low_balance_triggered = (billing_type == 'pay_per_minute' and stu.remaining_minutes <= threshold)
-
+        remaining = RechargeService.available_seconds(student) if session.billing_type == 'pay_per_minute' else None
         return {
-            "success": True,
-            "call_id": record.call_id,
-            "student_id": stu.id,
-            "student_code": stu.code,
-            "minutes_deducted": minutes_used,
-            "amount_deducted": float(amount_deducted),
-            "previous_balance": previous_balance,
-            "remaining_minutes": stu.remaining_minutes,
-            "wallet_balance": float(stu.wallet_balance or 0),
-            "duration_seconds": duration_seconds,
-            "call_status": termination_reason,
-            "low_balance_alert": low_balance_triggered,
-            "session_expired": True,
-            "require_reauth": True,
-            "redirect_to": "login",
+            "status": "success", "call_id": str(session.call_id), "duration_seconds": session.duration_seconds,
+            "minutes_deducted": round(session.duration_seconds / 60, 2) if remaining is not None else 0,
+            "amount_deducted": float(session.charged_amount), "remaining_seconds": remaining,
+            "remaining_minutes": round(remaining / 60, 2) if remaining is not None else student.remaining_minutes,
+            "wallet_balance": float(student.wallet_balance), "session_expired": True,
+            "require_reauth": True, "redirect_to": "login",
         }
-
-

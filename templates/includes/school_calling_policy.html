@@ -1,0 +1,40 @@
+<div class="s2d-card mb-4">
+  <div class="s2d-card-header"><h3 class="s2d-card-title">School Calling Policy</h3></div>
+  <div class="s2d-card-body">
+    {% if policy_schools is not None %}
+      <form method="get" class="s2d-field mb-3">
+        <label class="s2d-label" for="policy-school">School</label>
+        <select class="s2d-select" name="school" id="policy-school" onchange="this.form.submit()">
+          <option value="">Select a school</option>
+          {% for option in policy_schools %}
+            <option value="{{ option.pk }}"{% if option.pk == policy_school.pk %} selected{% endif %}>{{ option.name }}</option>
+          {% endfor %}
+        </select>
+        <noscript><button type="submit" class="btn-s2d btn-s2d-secondary mt-2">Load school</button></noscript>
+      </form>
+    {% endif %}
+    {% if policy_form %}
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="save_school_policy">
+        <input type="hidden" name="school" value="{{ policy_school.pk }}">
+        {{ policy_form.non_field_errors }}
+        <div class="row g-3">
+          {% for field in policy_form %}
+            <div class="col-md-4 s2d-field">
+              <label class="s2d-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+              {{ field }}
+              {{ field.errors }}
+            </div>
+          {% endfor %}
+        </div>
+        <p class="mt-3 mb-2">Validity calls have a maximum duration of 5 minutes. School limits and remaining time may end a call sooner.</p>
+        {% if policy_readonly %}
+          <p class="mb-0">Your franchise manages this policy.</p>
+        {% else %}
+          <button type="submit" class="btn-s2d btn-s2d-primary mt-2">Save Calling Policy</button>
+        {% endif %}
+      </form>
+    {% endif %}
+  </div>
+</div>

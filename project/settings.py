@@ -11,9 +11,13 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
 from pathlib import Path
+from os import environ
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+CALL_GATEWAY_SECRET = environ.get('CALL_GATEWAY_SECRET', '')
+PAYMENT_WEBHOOK_SECRET = environ.get('PAYMENT_WEBHOOK_SECRET', '')
 
 
 # Quick-start development settings - unsuitable for production

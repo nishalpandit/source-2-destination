@@ -57,6 +57,8 @@
           </form>
         </div></div>
     
+        {% for message in messages %}<div class="alert alert-success" role="status">{{ message }}</div>{% endfor %}
+        {% include "includes/school_calling_policy.html" %}
       </main>
     </div>
   </div>

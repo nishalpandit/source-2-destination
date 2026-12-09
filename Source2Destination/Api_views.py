@@ -2,6 +2,8 @@
 API views for student mobile app and kiosk devices.
 """
 import os
+import hashlib
+import hmac
 import json
 import uuid
 from datetime import timedelta
@@ -9,27 +11,53 @@ from django.conf import settings
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.utils import timezone
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q, Sum
 
 from .models import (
     School, Student, Guardian, KioskDevice, DeviceAssignment, CallRecord,
-    HostelWarden, RechargePlan, StudentRecharge, CallingScheduleRule
+    HostelWarden, RechargePlan, CallingScheduleRule, SchoolAdminProfile
 )
 from .calling_services import (
     CallingDurationEngine, CallingScheduleEngine, CallAuthorizationEngine, CallSessionManager,
-    ValidityService, get_global_duration_rule
+    RechargeService, get_global_duration_rule, validity_deadline
 )
 
 
 def _parse_request_data(request):
-    """Parse request body as JSON or fallback to POST/GET params."""
-    if request.body:
+    if request.content_type == 'application/json':
         try:
-            return json.loads(request.body.decode('utf-8'))
+            data = json.loads(request.body)
+            return data if isinstance(data, dict) else {}
         except (ValueError, UnicodeDecodeError):
-            pass
+            return {}
     return request.POST.dict() or request.GET.dict()
+
+
+def _bearer(request):
+    scheme, _, token = request.headers.get('Authorization', '').partition(' ')
+    return token.strip() if scheme.lower() == 'bearer' else ''
+
+
+def _student_session_valid(request, student):
+    token = _bearer(request)
+    return bool(token and student.active_session_token
+                and hmac.compare_digest(token, student.active_session_token)
+                and student.session_started_at
+                and student.session_started_at > timezone.now() - timedelta(minutes=15))
+
+
+def _signed_event(request, setting):
+    secret = getattr(settings, setting, '')
+    timestamp = request.headers.get('X-S2D-Timestamp', '')
+    signature = request.headers.get('X-S2D-Signature', '')
+    if not secret or not timestamp.isascii() or not timestamp.isdecimal() or len(timestamp) > 12:
+        return False
+    if abs(timezone.now().timestamp() - int(timestamp)) > 300:
+        return False
+    message = timestamp.encode() + b'.' + request.path.encode() + b'.' + request.body
+    expected = hmac.new(secret.encode(), message, hashlib.sha256).hexdigest()
+    return signature.isascii() and hmac.compare_digest(signature, expected)
 
 
 def api_status(request):
@@ -87,6 +115,8 @@ def device_enroll(request):
     serial_number = (data.get('serial_number') or '').strip()
     imei = (data.get('imei') or '').strip()
     mac_address = (data.get('mac_address') or '').strip()
+    raw_gender = (data.get('allowed_gender') or 'All').strip().lower()
+    allowed_gender = 'Male' if raw_gender == 'male' else ('Female' if raw_gender == 'female' else 'All')
 
     device, created = KioskDevice.objects.get_or_create(
         device_id=device_id,
@@ -98,7 +128,8 @@ def device_enroll(request):
             "mac_address": mac_address,
             "kiosk_mode_locked": True,
             "status": "Online",
-            "assignment_type": "Student",
+            "assignment_type": "Shared",
+            "allowed_gender": allowed_gender,
             "last_heartbeat": timezone.now(),
         }
     )
@@ -112,17 +143,21 @@ def device_enroll(request):
             device.imei = imei
         if mac_address:
             device.mac_address = mac_address
+        if data.get('allowed_gender'):
+            device.allowed_gender = allowed_gender
         device.status = "Online"
         device.last_heartbeat = timezone.now()
-        device.save(update_fields=['school', 'name', 'serial_number', 'imei', 'mac_address', 'status', 'last_heartbeat'])
+        device.save(update_fields=['school', 'name', 'serial_number', 'imei', 'mac_address', 'allowed_gender', 'status', 'last_heartbeat'])
 
     return JsonResponse({
         "status": "success",
         "device_id": device.device_id,
         "name": device.name,
+        "allowed_gender": device.allowed_gender,
         "device": {
             "device_id": device.device_id,
             "name": device.name,
+            "allowed_gender": device.allowed_gender,
         }
     }, status=201 if created else 200)
 
@@ -146,6 +181,7 @@ def device_heartbeat(request):
 
 
 @csrf_exempt
+@transaction.atomic
 def student_auth(request):
     """Authenticate student by device and student code, returning limits and contacts."""
     if request.method != "POST":
@@ -168,48 +204,53 @@ def student_auth(request):
         }, status=404)
 
     # resolve student if device is assigned to a specific student
-    if not student_code and device.assignment_type == 'Student' and device.assigned_student:
-        student_code = device.assigned_student.code
-
     if not student_code:
         return JsonResponse({"error": "MISSING_STUDENT_CODE", "message": "student_code is required."}, status=400)
 
-    # verify device assignment
-    if device.assignment_type == 'Student':
-        if not device.assigned_student:
-            return JsonResponse({
-                "error": "DEVICE_NOT_ASSIGNED",
-                "message": "This device has not been assigned to a student yet. Contact School Admin."
-            }, status=403)
+    # Locate student within the device's school
+    student = Student.objects.filter(
+        Q(code=student_code) | Q(calling_code=student_code),
+        school=device.school
+    ).first()
+    if not student:
+        return JsonResponse({
+            "error": "INVALID_STUDENT",
+            "message": f"Student code {student_code} does not exist at {device.school.name}."
+        }, status=401)
 
-        if device.assigned_student.code != student_code and getattr(device.assigned_student, 'calling_code', None) != student_code:
-            return JsonResponse({
-                "error": "HARDWARE_MISMATCH",
-                "message": f"This device is assigned exclusively to {device.assigned_student.name} ({device.assigned_student.code}). Login rejected."
-            }, status=403)
+    # Enforce gender-by-service policy on the device
+    device_gender = (device.allowed_gender or 'All').strip()
+    student_gender = (student.gender or '').strip()
+    if device_gender in ('Male', 'Female') and student_gender.lower() != device_gender.lower():
+        return JsonResponse({
+            "error": "GENDER_MISMATCH",
+            "allowed_gender": device_gender,
+            "student_gender": student_gender,
+            "message": f"Access denied: This device is restricted to {device_gender} students only. {student_gender or 'Other'} students cannot log in on this device."
+        }, status=403)
 
-        student = device.assigned_student
-    else:
-        # shared booth mode - match against school
-        student = Student.objects.filter(
-            Q(code=student_code) | Q(calling_code=student_code),
-            school=device.school
-        ).first()
-        if not student:
-            return JsonResponse({
-                "error": "INVALID_STUDENT",
-                "message": f"Student code {student_code} does not exist at {device.school.name}."
-            }, status=401)
+    # Enforce multi-student (or legacy single-student) whitelist if specific students were bound to this device
+    assigned_ids = set(device.assigned_students.values_list('id', flat=True))
+    if device.assigned_student_id:
+        assigned_ids.add(device.assigned_student_id)
+    if assigned_ids and student.id not in assigned_ids:
+        return JsonResponse({
+            "error": "HARDWARE_MISMATCH",
+            "message": f"Student {student.name} ({student.code}) is not assigned to device {device.device_id}. Login rejected."
+        }, status=403)
 
-    # verify pin if student has one set
-    if pin and student.pin and student.pin != pin:
+    student = Student.objects.select_for_update().select_related('school').get(pk=student.pk)
+    if student.school_id != device.school_id or device.status == 'Maintenance':
+        return JsonResponse({"error": "DEVICE_NOT_AVAILABLE"}, status=403)
+
+    if student.pin and not hmac.compare_digest(student.pin.encode(), pin.encode()):
         return JsonResponse({
             "error": "INVALID_PIN",
             "message": "Incorrect PIN."
         }, status=401)
 
     # verify account and validity
-    if student.status != 'Active':
+    if student.status != 'Active' or student.code_status != 'Active':
         return JsonResponse({
             "error": "ACCOUNT_INACTIVE",
             "message": f"Student account is currently {student.status}."
@@ -219,13 +260,14 @@ def student_auth(request):
     billing_type = getattr(school, 'billing_plan_type', 'validity') if school else 'validity'
 
     if billing_type == 'validity':
-        if not ValidityService.evaluate(student)["is_usable"]:
+        expiry = validity_deadline(student)
+        if expiry is None or expiry <= timezone.now():
             return JsonResponse({
                 "error": "VALIDITY_EXPIRED",
                 "message": "Validity-Based Plan has expired. Recharge required."
             }, status=403)
     else:
-        if (student.remaining_minutes or 0) <= 0:
+        if RechargeService.available_seconds(student) <= 0:
             return JsonResponse({
                 "error": "BALANCE_EXHAUSTED",
                 "message": "Pay-Per-Minute balance is exhausted (₹0 / 0 mins). Recharge required."
@@ -244,7 +286,10 @@ def student_auth(request):
             "message": "Daily calling limit reached. Calling resumes tomorrow."
         }, status=403)
 
-    session_token = f"SESS-{uuid.uuid4().hex[:14].upper()}"
+    if CallSessionManager.open_calls(student, timezone.now()).exists():
+        return JsonResponse({"error": "CALL_IN_PROGRESS", "message": "Wait for the call to end."}, status=409)
+
+    session_token = f"SESS-{uuid.uuid4().hex}"
 
     contacts = []
     seen_numbers = set()
@@ -275,7 +320,8 @@ def student_auth(request):
     student.code_last_used = timezone.now()
     student.active_session_token = session_token
     student.session_started_at = timezone.now()
-    student.save(update_fields=['code_last_used', 'active_session_token', 'session_started_at'])
+    student.session_device_id = device_id
+    student.save(update_fields=['code_last_used', 'active_session_token', 'session_started_at', 'session_device_id'])
 
     return JsonResponse({
         "status": "authenticated",
@@ -284,7 +330,7 @@ def student_auth(request):
         "student": {
             "code": student.code,
             "name": student.name,
-            "remaining_minutes": student.remaining_minutes,
+            "remaining_minutes": dur_limits["remaining_minutes"],
             "wallet_balance": float(student.wallet_balance or 0),
             "validity_expiry": student.validity_expiry.strftime("%Y-%m-%d") if student.validity_expiry else None,
             "daily_limit_minutes": dur_limits.get("effective_daily_cap", student.daily_limit_min or 15),
@@ -301,7 +347,9 @@ def student_auth(request):
             "auto_cutoff_minutes": dur_limits.get("auto_cutoff_minutes", 5),
             "rate_per_minute": dur_limits.get("rate_per_minute", 1.0),
         },
-        "max_call_seconds": dur_limits.get("effective_per_call_limit", 5) * 60,
+        "max_call_seconds": dur_limits["effective_call_seconds"],
+        "remaining_seconds": dur_limits["remaining_seconds"],
+        "daily_remaining_seconds": dur_limits["daily_remaining_seconds"],
         "contacts": contacts,
     })
 
@@ -314,6 +362,9 @@ def student_profile(request, student_code):
     if not student:
         return JsonResponse({"error": "STUDENT_NOT_FOUND", "message": "Student not found."}, status=404)
 
+    if not _student_session_valid(request, student):
+        return JsonResponse({"error": "SESSION_EXPIRED", "require_reauth": True, "redirect_to": "login"}, status=401)
+
     dur_limits = CallingDurationEngine.resolve_limits(student)
     allowed_in_sched, sched_reason, window_type = CallingScheduleEngine.is_call_allowed(student)
 
@@ -324,7 +375,7 @@ def student_profile(request, student_code):
         "student": {
             "code": student.code,
             "name": student.name,
-            "remaining_minutes": student.remaining_minutes,
+            "remaining_minutes": dur_limits["remaining_minutes"],
             "validity_status": student.validity_status,
             "validity_expiry": student.validity_expiry.strftime("%Y-%m-%d") if student.validity_expiry else None,
             "daily_limit_minutes": dur_limits.get("effective_daily_cap", student.daily_limit_min or 30),
@@ -342,27 +393,29 @@ def student_validity(request, student_code):
     if not student:
         return JsonResponse({"error": "STUDENT_NOT_FOUND", "message": f"Student '{student_code}' not found."}, status=404)
 
-    eval_res = ValidityService.evaluate(student)
-    validity_status = eval_res.get("status", "Active")
-    days_left = eval_res.get("days_left", 0)
-    is_usable = eval_res.get("is_usable", True)
+    if not _student_session_valid(request, student):
+        return JsonResponse({"error": "SESSION_EXPIRED", "require_reauth": True, "redirect_to": "login"}, status=401)
 
-    calling_allowed = bool(
-        is_usable and
-        student.status == 'Active' and
-        student.code_status == 'Active' and
-        student.remaining_minutes > 0
-    )
-
-    recharge_required = bool(
-        validity_status in ["Expiring", "Grace Period", "Expired"] or
-        student.remaining_minutes <= 10
+    school = student.school
+    dur_limits = CallingDurationEngine.resolve_limits(student)
+    expiry = validity_deadline(student)
+    validity_active = expiry is not None and expiry > timezone.now()
+    prepaid = school.billing_plan_type == 'pay_per_minute'
+    is_usable = dur_limits['remaining_seconds'] > 0 if prepaid else validity_active
+    validity_status = 'Not applicable' if prepaid else ('Active' if validity_active else 'Expired')
+    days_left = (student.validity_expiry - timezone.localdate(
+        timezone=CallingDurationEngine._school_tz(student)
+    )).days if student.validity_expiry and not prepaid else None
+    calling_allowed = (
+        is_usable and student.status == 'Active' and student.code_status == 'Active'
+        and dur_limits['effective_call_seconds'] > 0
+        and (school.calling_frequency_type != 'weekly' or dur_limits['weekly_calls_remaining'] > 0)
+        and CallingScheduleEngine.is_call_allowed(student)[0]
     )
 
     plans = RechargePlan.objects.filter(
-        Q(school=student.school) | Q(school__isnull=True),
-        status='Active'
-    ).order_by('plan_type', 'price')[:6]
+        Q(school=school) | Q(school__isnull=True), status='Active', plan_type=school.billing_plan_type,
+    ).order_by('price')
     recharge_plans = [
         {
             "plan_code": p.code,
@@ -370,8 +423,8 @@ def student_validity(request, student_code):
             "name": p.name,
             "price": float(p.price),
             "validity_days": p.validity_days,
-            "minutes": p.minutes_allocated,
-            "auto_cutoff_minutes": p.per_call_cap,
+            "minutes": round(float(p.price / school.rate_per_minute), 2) if prepaid else 0,
+            "auto_cutoff_minutes": None if prepaid else 5,
             "badge": p.badge_text or ""
         }
         for p in plans
@@ -391,9 +444,12 @@ def student_validity(request, student_code):
         "validity_expiry": student.validity_expiry.strftime("%Y-%m-%d") if student.validity_expiry else None,
         "days_remaining": days_left,
         "calling_allowed": calling_allowed,
-        "remaining_minutes": student.remaining_minutes,
+        "remaining_minutes": dur_limits["remaining_minutes"],
+        "remaining_seconds": dur_limits["remaining_seconds"],
+        "daily_remaining_seconds": dur_limits["daily_remaining_seconds"],
+        "weekly_calls_remaining": dur_limits["weekly_calls_remaining"],
         "wallet_balance": float(student.wallet_balance or 0),
-        "recharge_required": recharge_required,
+        "recharge_required": not is_usable,
         "recharge_plans": recharge_plans
     }, status=200)
 
@@ -405,6 +461,9 @@ def student_schedule_verification(request, student_code):
     ).select_related('school').first()
     if not student:
         return JsonResponse({"error": "STUDENT_NOT_FOUND", "message": "Student not found."}, status=404)
+
+    if not _student_session_valid(request, student):
+        return JsonResponse({"error": "SESSION_EXPIRED", "require_reauth": True, "redirect_to": "login"}, status=401)
 
     now = timezone.localtime()
     current_day = CallingScheduleEngine.DAY_ABBREVIATIONS[now.weekday()]
@@ -464,118 +523,11 @@ def student_call_history(request, student_code):
     if not student:
         return JsonResponse({"error": "STUDENT_NOT_FOUND", "message": "Student not found."}, status=404)
 
-    if request.method == "POST":
-        from datetime import datetime, timedelta
-        data = _parse_request_data(request)
-
-        call_id = (data.get('call_id') or '').strip() or f"CAL-{timezone.now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:4].upper()}"
-        parent_id = (data.get('parent_id') or '').strip()
-        date_str = (data.get('date') or '').strip()
-        time_str = (data.get('time') or '').strip()
-        call_end_str = (data.get('call_end') or '').strip()
-        try:
-            call_duration = max(0, int(data.get('call_duration') or 0))
-        except (ValueError, TypeError):
-            call_duration = 0
-
-        raw_connected = data.get('call_connected')
-        if isinstance(raw_connected, str):
-            call_connected = raw_connected.strip().lower() in ('true', '1', 'yes')
-        elif raw_connected is None:
-            call_connected = call_duration > 0
-        else:
-            call_connected = bool(raw_connected)
-
-        guardian = None
-        if parent_id:
-            guardian = student.guardian_contacts.filter(code=parent_id).first()
-
-        destination_number = (
-            (guardian.father_phone or guardian.mother_phone or guardian.emergency_phone) if guardian else None
-        ) or student.primary_phone or ""
-
-        def parse_dt(d_str, t_str):
-            if not d_str and not t_str:
-                return None
-            base_date = d_str or timezone.localdate().strftime("%Y-%m-%d")
-            base_time = t_str or "00:00:00"
-            for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
-                try:
-                    naive = datetime.strptime(f"{base_date} {base_time}", fmt)
-                    return timezone.make_aware(naive, timezone.get_current_timezone())
-                except ValueError:
-                    continue
-            return None
-
-        start_time = parse_dt(date_str, time_str) or timezone.now()
-        end_time = None
-        if call_end_str:
-            if "T" in call_end_str or "-" in call_end_str:
-                try:
-                    end_time = datetime.fromisoformat(call_end_str)
-                    if timezone.is_naive(end_time):
-                        end_time = timezone.make_aware(end_time, timezone.get_current_timezone())
-                except ValueError:
-                    end_time = None
-            else:
-                end_time = parse_dt(date_str or timezone.localtime(start_time).strftime("%Y-%m-%d"), call_end_str)
-        if end_time is None and call_duration > 0:
-            end_time = start_time + timedelta(seconds=call_duration)
-
-        call_type = guardian.relation if (guardian and guardian.relation in ('Father', 'Mother', 'Guardian', 'Emergency')) else 'Father'
-        call_status = (data.get('status') or '').strip() or ('Completed' if call_connected else 'No Answer')
-        minutes_used = ((call_duration + 59) // 60) if (call_connected and call_duration > 0) else 0
-        billing_type = getattr(student.school, 'billing_plan_type', 'validity') if student.school else 'validity'
-        rate = float(getattr(student.school, 'rate_per_minute', 1) or 1) if student.school else 1.0
-
-        rec, created = CallRecord.objects.update_or_create(
-            call_id=call_id,
-            defaults={
-                'school': student.school,
-                'student': student,
-                'guardian': guardian,
-                'destination_number': destination_number,
-                'call_type': call_type,
-                'start_time': start_time,
-                'end_time': end_time,
-                'duration_seconds': call_duration,
-                'minutes_deducted': minutes_used,
-                'call_status': call_status,
-            }
-        )
-
-        # Under Pay-Per-Minute Plan deduct minutes & wallet balance; always auto-logout student after call
-        from decimal import Decimal
-        if created and billing_type == 'pay_per_minute' and minutes_used > 0:
-            student.remaining_minutes = max(0, student.remaining_minutes - minutes_used)
-            student.wallet_balance = max(Decimal('0.00'), (student.wallet_balance or Decimal('0.00')) - (Decimal(str(rate)) * Decimal(minutes_used)))
-        student.active_session_token = None
-        student.session_started_at = None
-        student.save(update_fields=['remaining_minutes', 'wallet_balance', 'active_session_token', 'session_started_at'])
-
-        local_start = timezone.localtime(rec.start_time) if rec.start_time else None
-        local_end = timezone.localtime(rec.end_time) if rec.end_time else None
-        return JsonResponse({
-            "status": "saved",
-            "student_code": student.code,
-            "remaining_minutes": student.remaining_minutes,
-            "wallet_balance": float(student.wallet_balance or 0),
-            "session_expired": True,
-            "require_reauth": True,
-            "redirect_to": "login",
-            "call": {
-                "call_id": rec.call_id,
-                "parent_id": rec.guardian.code if rec.guardian else (parent_id or None),
-                "date": local_start.strftime("%Y-%m-%d") if local_start else None,
-                "time": local_start.strftime("%H:%M:%S") if local_start else None,
-                "call_duration": rec.duration_seconds,
-                "call_connected": bool(rec.call_status == 'Completed' or rec.duration_seconds > 0),
-                "call_end": local_end.strftime("%H:%M:%S") if local_end else None,
-            }
-        }, status=201 if created else 200)
+    if not _student_session_valid(request, student):
+        return JsonResponse({"error": "SESSION_EXPIRED", "require_reauth": True, "redirect_to": "login"}, status=401)
 
     if request.method != "GET":
-        return JsonResponse({"error": "METHOD_NOT_ALLOWED", "message": "GET or POST required."}, status=405)
+        return JsonResponse({"error": "METHOD_NOT_ALLOWED", "message": "GET required."}, status=405)
 
     try:
         limit = min(max(1, int(request.GET.get('limit') or 20)), 100)
@@ -622,18 +574,19 @@ def student_contacts(request, student_code):
     if not student:
         return JsonResponse({"error": "STUDENT_NOT_FOUND", "message": f"Student '{student_code}' not found."}, status=404)
 
-    dur_limits = CallingDurationEngine.resolve_limits(student)
-    today_usage = CallingDurationEngine.minutes_used_today(student)
-    daily_cap = dur_limits.get("effective_daily_cap", student.daily_limit_min or 15)
-    daily_minutes_left = max(0, daily_cap - today_usage)
-    max_call_minutes = dur_limits.get("hard_max_call_duration", 15)
+    if not _student_session_valid(request, student):
+        return JsonResponse({"error": "SESSION_EXPIRED", "require_reauth": True, "redirect_to": "login"}, status=401)
 
-    eval_res = ValidityService.evaluate(student)
-    validity_status = eval_res.get("status", "Active")
-    validity_days_left = eval_res.get("days_left", 0)
-    validity_expiry = student.validity_expiry.strftime("%Y-%m-%d") if student.validity_expiry else None
-    is_usable = eval_res.get("is_usable", True)
-    duration_left_minutes = min(student.remaining_minutes, daily_minutes_left) if is_usable else 0
+    dur_limits = CallingDurationEngine.resolve_limits(student)
+    daily_minutes_left = dur_limits['daily_remaining']
+    expiry = validity_deadline(student)
+    pay_per_minute = student.school.billing_plan_type == 'pay_per_minute'
+    validity_status = ('Not applicable' if pay_per_minute else
+                       'Active' if expiry and expiry > timezone.now() else 'Expired')
+    validity_days_left = (student.validity_expiry - timezone.localdate(
+        timezone=CallingDurationEngine._school_tz(student)
+    )).days if student.validity_expiry and not pay_per_minute else None
+    validity_expiry = student.validity_expiry.isoformat() if student.validity_expiry else None
 
     active_guardians = list(student.guardian_contacts.filter(status='Active'))
     phone_to_parent_id = {}
@@ -673,7 +626,8 @@ def student_contacts(request, student_code):
     return JsonResponse({
         "student_code": student.code,
         "daily_minutes_left": daily_minutes_left,
-        "remaining_minutes": student.remaining_minutes,
+        "remaining_minutes": dur_limits["remaining_minutes"],
+        "remaining_seconds": dur_limits["remaining_seconds"],
         "validity_status": validity_status,
         "validity_days_left": validity_days_left,
         "validity_expiry": validity_expiry,
@@ -687,6 +641,9 @@ def student_whitelist_check(request, student_id):
     student = Student.objects.filter(Q(id=student_id) if student_id.isdigit() else Q(code=student_id)).first()
     if not student:
         return JsonResponse({"authorized": False, "message": "Student not found."}, status=404)
+
+    if not _student_session_valid(request, student):
+        return JsonResponse({"error": "SESSION_EXPIRED", "require_reauth": True, "redirect_to": "login"}, status=401)
 
     authorized, max_seconds, reason = CallAuthorizationEngine.authorize_call(student, phone)
     return JsonResponse({
@@ -704,82 +661,111 @@ def call_authorize(request):
     """Validate active login session, frequency/plan limits, and authorize a single call."""
     if request.method != "POST":
         return JsonResponse({"error": "METHOD_NOT_ALLOWED", "message": "POST required."}, status=405)
+    if not settings.CALL_GATEWAY_SECRET:
+        return JsonResponse({"error": "CALL_CONTROLLER_UNAVAILABLE"}, status=503)
 
     data = _parse_request_data(request)
-    student_code = (data.get('student_code') or '').strip()
-    dialed_number = (data.get('dialed_number') or data.get('phone') or '').strip()
-    device_id = (data.get('device_id') or 'Kiosk Booth').strip()
-    session_token = (data.get('session_token') or '').strip()
-    if not session_token:
-        auth_header = request.META.get('HTTP_AUTHORIZATION', '')
-        if auth_header.lower().startswith('bearer '):
-            session_token = auth_header[7:].strip()
+    try:
+        result = CallSessionManager.initiate_session(
+            str(data.get('student_code') or '').strip(),
+            str(data.get('dialed_number') or data.get('phone') or '').strip(),
+            device_id=str(data.get('device_id') or '').strip(),
+            session_token=_bearer(request) or str(data.get('session_token') or '').strip(),
+        )
+    except IntegrityError:
+        return JsonResponse({"authorized": False, "error": "CALL_IN_PROGRESS"}, status=409)
+    if result['authorized']:
+        return JsonResponse(result)
 
-    result = CallSessionManager.initiate_session(
-        student_code,
-        dialed_number,
-        device_id=device_id,
-        session_token=session_token,
-        enforce_session=True,
-    )
-    if result.get('authorized'):
-        return JsonResponse({
-            "authorized": True,
-            "session_token": result.get("session_token"),
-            "max_seconds": result.get("max_allowed_seconds", 0),
-            "recipient_name": result.get("recipient_name", ""),
-            "billing_plan_type": result.get("billing_plan_type"),
-            "calling_frequency_type": result.get("calling_frequency_type"),
-        }, status=200)
-    else:
-        reason = result.get("reason", "Call not authorized.")
-        is_session_err = "Session expired" in reason
-        return JsonResponse({
-            "authorized": False,
-            "error": "SESSION_EXPIRED" if is_session_err else "CALL_NOT_AUTHORIZED",
-            "require_reauth": is_session_err,
-            "redirect_to": "login" if is_session_err else None,
-            "reason": reason,
-        }, status=401 if is_session_err else 403)
+    expired = result['reason'].startswith('Session expired')
+    return JsonResponse({
+        **result, "error": "SESSION_EXPIRED" if expired else "CALL_NOT_AUTHORIZED",
+        "require_reauth": expired, "redirect_to": "login" if expired else None,
+    }, status=401 if expired else 403)
+
+
+def _gateway_event_ids(data):
+    reference = data.get('gateway_reference')
+    if not isinstance(reference, str) or not reference.strip() or len(reference) > 128:
+        raise ValueError('A gateway reference is required.')
+    return uuid.UUID(str(data.get('call_id'))), reference
+
+
+@csrf_exempt
+def call_prepare(request):
+    """Claim an authorized call and return its destination before dialing."""
+    from .models import CallingSession
+
+    if request.method != 'POST':
+        return JsonResponse({"error": "METHOD_NOT_ALLOWED"}, status=405)
+    if not _signed_event(request, 'CALL_GATEWAY_SECRET'):
+        return JsonResponse({"error": "INVALID_SIGNATURE"}, status=401)
+    try:
+        session = CallSessionManager.prepare(*_gateway_event_ids(_parse_request_data(request)))
+    except (ValueError, CallingSession.DoesNotExist, IntegrityError):
+        return JsonResponse({"error": "CALL_NOT_AVAILABLE"}, status=409)
+    return JsonResponse({
+        "call_id": str(session.call_id), "destination": session.destination,
+        "max_seconds": session.allowed_seconds, "start_by": session.start_by.isoformat(),
+        "policy_deadline": session.policy_deadline.isoformat(),
+    })
+
+
+@csrf_exempt
+def call_connect(request):
+    """Called by the trusted call controller when the destination answers."""
+    from .models import CallingSession
+
+    if request.method != 'POST':
+        return JsonResponse({"error": "METHOD_NOT_ALLOWED"}, status=405)
+    if not _signed_event(request, 'CALL_GATEWAY_SECRET'):
+        return JsonResponse({"error": "INVALID_SIGNATURE"}, status=401)
+    try:
+        session, seconds = CallSessionManager.connect(*_gateway_event_ids(_parse_request_data(request)))
+    except (ValueError, CallingSession.DoesNotExist) as exc:
+        return JsonResponse({"error": "CALL_NOT_CONNECTABLE", "message": str(exc)}, status=409)
+    return JsonResponse({
+        "call_id": str(session.call_id), "max_seconds": seconds,
+        "disconnect_at": session.disconnect_at.isoformat(), "destination": session.destination,
+    })
+
+
+@csrf_exempt
+def call_reconcile(request):
+    """Return overdue connected calls for reconciliation by the controller."""
+    from .models import CallingSession
+
+    if request.method != 'POST':
+        return JsonResponse({"error": "METHOD_NOT_ALLOWED"}, status=405)
+    if not _signed_event(request, 'CALL_GATEWAY_SECRET'):
+        return JsonResponse({"error": "INVALID_SIGNATURE"}, status=401)
+    now = timezone.now()
+    overdue = CallingSession.objects.filter(
+        ended_at__isnull=True, disconnect_at__lte=now,
+    ).order_by('disconnect_at').values('call_id', 'gateway_reference', 'disconnect_at')[:100]
+    return JsonResponse({"overdue": list(overdue)})
 
 
 @csrf_exempt
 def call_terminate(request):
-    """Record call end, deduct usage per plan, and auto-expire student session (auto logout)."""
-    if request.method != "POST":
-        return JsonResponse({"error": "METHOD_NOT_ALLOWED", "message": "POST required."}, status=405)
+    """Settle actual usage reported by the trusted call controller."""
+    from .models import CallingSession
 
+    if request.method != 'POST':
+        return JsonResponse({"error": "METHOD_NOT_ALLOWED"}, status=405)
+    if not _signed_event(request, 'CALL_GATEWAY_SECRET'):
+        return JsonResponse({"error": "INVALID_SIGNATURE"}, status=401)
     data = _parse_request_data(request)
-    student_code = (data.get('student_code') or '').strip()
-    dialed_number = (data.get('dialed_number') or '').strip()
-    duration_seconds = int(data.get('duration_seconds') or 0)
-    termination_reason = data.get('termination_reason') or 'Completed'
-    device_id = data.get('device_id') or 'Kiosk Booth'
-
-    result = CallSessionManager.terminate_session(
-        student_code,
-        dialed_number,
-        duration_seconds=duration_seconds,
-        termination_reason=termination_reason,
-        device_id=device_id
-    )
-    if not result.get("success"):
-        return JsonResponse({
-            "status": "error",
-            "message": result.get("error", "Call termination failed.")
-        }, status=400)
-
-    return JsonResponse({
-        "status": "success",
-        "call_id": result.get("call_id"),
-        "minutes_deducted": result.get("minutes_deducted", 0),
-        "amount_deducted": result.get("amount_deducted", 0.0),
-        "remaining_minutes": result.get("remaining_minutes", 0),
-        "wallet_balance": result.get("wallet_balance", 0.0),
-        "session_expired": True,
-        "require_reauth": True,
-        "redirect_to": "login",
-    }, status=200)
+    seconds = data.get('duration_seconds')
+    if type(seconds) is not int or seconds < 0:
+        return JsonResponse({"error": "INVALID_DURATION"}, status=400)
+    try:
+        result = CallSessionManager.terminate_session(
+            *_gateway_event_ids(data), seconds, data.get('termination_reason'),
+        )
+    except (ValueError, CallingSession.DoesNotExist) as exc:
+        return JsonResponse({"error": "CALL_NOT_SETTLED", "message": str(exc)}, status=409)
+    return JsonResponse(result)
 
 
 def device_config(request, device_id):
@@ -814,13 +800,19 @@ def device_config(request, device_id):
     warden = HostelWarden.objects.filter(school=school, status='On Duty').first()
     emergency_number = warden.phone if warden else (student.primary_phone if student else "+91 98101 23481")
 
+    assigned_codes = list(device.assigned_students.values_list('code', flat=True))
+    if device.assigned_student and device.assigned_student.code not in assigned_codes:
+        assigned_codes.append(device.assigned_student.code)
+
     return JsonResponse({
         "device_id": device.device_id,
         "name": device.name,
         "school": school.code,
         "kiosk_mode_locked": device.kiosk_mode_locked,
         "assignment_type": device.assignment_type,
-        "assigned_student": student.code if student else None,
+        "allowed_gender": device.allowed_gender,
+        "assigned_student": student.code if student else (assigned_codes[0] if len(assigned_codes) == 1 else None),
+        "assigned_students": assigned_codes,
         "heartbeat_interval_sec": 60,
         "max_call_duration_min": limits.get("effective_per_call_limit", 15),
         "daily_cumulative_limit_min": limits.get("effective_daily_cap", 15),
@@ -829,11 +821,17 @@ def device_config(request, device_id):
     }, status=200)
 
 
-@csrf_exempt
 def student_bulk_sync(request, school_code):
     """Import or update student and guardian list in bulk."""
     if request.method != "POST":
         return JsonResponse({"error": "METHOD_NOT_ALLOWED", "message": "POST required."}, status=405)
+
+    if not request.user.is_superuser and not request.user.is_staff:
+        own_school = request.user.is_authenticated and SchoolAdminProfile.objects.filter(
+            user=request.user, school__code=school_code, status='Active',
+        ).exists()
+        if not own_school:
+            return JsonResponse({"error": "FORBIDDEN"}, status=403)
 
     school = School.objects.filter(code=school_code).first()
     if not school:
@@ -865,9 +863,11 @@ def student_bulk_sync(request, school_code):
             minutes = int(sdata.get('remaining_minutes') or 120)
 
             student = Student.objects.filter(code=code).first()
+            if student and student.school_id != school.pk:
+                errors.append(f"Row {idx}: Student code belongs to a different school.")
+                continue
             if student:
                 student.name = name
-                student.school = school
                 student.class_name = class_name
                 student.section = section
                 if primary_phone:
@@ -929,39 +929,35 @@ def payment_webhook(request):
     if request.method != "POST":
         return JsonResponse({"error": "METHOD_NOT_ALLOWED", "message": "POST required."}, status=405)
 
+    if not _signed_event(request, 'PAYMENT_WEBHOOK_SECRET'):
+        return JsonResponse({"error": "INVALID_SIGNATURE"}, status=401)
     data = _parse_request_data(request)
-    student_code = (data.get('student_code') or '').strip()
-    plan_code = (data.get('plan_code') or '').strip()
-    recharge_id = (data.get('recharge_id') or data.get('transaction_id') or f"RCG-PG-{uuid.uuid4().hex[:8].upper()}").strip()
-    amount = float(data.get('amount') or 0.0)
+    if data.get('status') != 'successful':
+        return JsonResponse({"status": "ignored"})
 
-    student = Student.objects.filter(code=student_code).select_related('school').first()
-    if not student:
-        return JsonResponse({"error": "STUDENT_NOT_FOUND", "message": f"Student '{student_code}' not found."}, status=404)
-
-    plan = RechargePlan.objects.filter(code=plan_code).first() if plan_code else None
-    plan_type = data.get('plan_type') or (plan.plan_type if plan else getattr(student.school, 'billing_plan_type', 'validity'))
-    days_override = data.get('validity_days_added')
-    recharge = RechargeService.process_recharge(
-        student=student,
-        plan=plan,
-        amount=amount if amount else None,
-        validity_days=int(days_override) if days_override is not None else None,
-        plan_type=plan_type,
-        payment_mode=data.get("payment_mode") or "Payment Gateway Webhook",
-        voucher_ref=recharge_id,
-    )
-
+    reference = str(data.get('transaction_id') or '').strip()
+    if not reference or len(reference) > 128 or data.get('amount') is None:
+        return JsonResponse({"error": "PAYMENT_DETAILS_REQUIRED"}, status=400)
+    student = Student.objects.filter(code=data.get('student_code')).first()
+    plan = RechargePlan.objects.filter(code=data.get('plan_code')).first()
+    if not student or not plan:
+        return JsonResponse({"error": "STUDENT_OR_PLAN_NOT_FOUND"}, status=404)
+    try:
+        recharge = RechargeService.process_recharge(
+            student, plan=plan, amount=data['amount'], payment_reference=reference,
+            payment_mode='Verified Payment Webhook', voucher_ref=reference,
+        )
+    except (ValueError, IntegrityError) as exc:
+        return JsonResponse({"error": "RECHARGE_REJECTED", "message": str(exc) if isinstance(exc, ValueError)
+                             else "Payment reference already used."}, status=400)
+    student.refresh_from_db()
     return JsonResponse({
-        "status": "success",
-        "recharge_id": recharge.recharge_id,
-        "student_code": student.code,
-        "plan_type": recharge.plan_type,
-        "minutes_added": recharge.minutes_added,
-        "new_remaining_minutes": student.remaining_minutes,
-        "wallet_balance": float(student.wallet_balance or 0),
-        "validity_expiry": student.validity_expiry.strftime("%Y-%m-%d") if student.validity_expiry else None
-    }, status=200)
+        "status": "success", "recharge_id": recharge.recharge_id, "student_code": student.code,
+        "plan_type": recharge.plan_type, "seconds_added": recharge.seconds_added,
+        "minutes_added": recharge.minutes_added, "new_remaining_minutes": student.remaining_minutes,
+        "wallet_balance": float(student.wallet_balance),
+        "validity_expiry": student.validity_expiry.isoformat() if student.validity_expiry else None,
+    })
 
 
 @csrf_exempt
@@ -978,6 +974,9 @@ def student_emergency_sos(request):
     student = Student.objects.filter(code=student_code).select_related('school').first()
     if not student:
         return JsonResponse({"error": "STUDENT_NOT_FOUND", "message": f"Student '{student_code}' not found."}, status=404)
+
+    if not _student_session_valid(request, student):
+        return JsonResponse({"error": "SESSION_EXPIRED", "require_reauth": True, "redirect_to": "login"}, status=401)
 
     warden = HostelWarden.objects.filter(school=student.school, status='On Duty').first()
     school_emerg = student.school.primary_emergency_phone or student.school.warden_escalation_phone or "+91 98101 23481"

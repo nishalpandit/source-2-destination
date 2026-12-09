@@ -28,6 +28,7 @@
       <main class="app-content">
 
         <!-- Sleek Recharge Overview Action Toolbar -->
+        {% for message in messages %}<div class="alert alert-success" role="status">{{ message }}</div>{% endfor %}
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3 pb-2 border-bottom border-s2d">
           <div class="d-flex align-items-center gap-2">
             <span class="d-inline-block" style="width:8px;height:8px;border-radius:50%;background:#0284c7;"></span>

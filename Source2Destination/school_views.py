@@ -23,6 +23,9 @@ from .calling_services import (
 )
 
 
+from .plan_forms import SchoolCallingPolicyForm
+
+
 def get_current_school(request):
     """
     Retrieve the active school for the current session.
@@ -341,7 +344,7 @@ def student_add(request):
             secondary_phone=request.POST.get('secondaryPhone') or request.POST.get('secondary_phone', ''),
             remaining_minutes=int(request.POST.get('remainingMinutes') or 120),
             daily_limit_min=clamped_daily,
-            wallet_balance=float(request.POST.get('wallet_balance') or 50.00),
+            wallet_balance=float(request.POST.get('wallet_balance') or 0),
             validity_expiry=validity_expiry,
             pin=pin,
             status=request.POST.get('status', 'Active')
@@ -441,7 +444,7 @@ def student_details(request):
         for r in recharges
     ]
 
-    assigned_device = KioskDevice.objects.filter(assigned_student=stu).select_related('assigned_warden').first() if stu else None
+    assigned_device = KioskDevice.objects.filter(Q(assigned_student=stu) | Q(assigned_students=stu)).select_related('assigned_warden').first() if stu else None
 
     context = {
         "student": stu,
@@ -486,7 +489,7 @@ def student_export_csv(request):
     writer.writerow([])
 
     # 2. Assigned Device & Warden
-    dev = KioskDevice.objects.filter(assigned_student=stu).select_related('assigned_warden').first()
+    dev = KioskDevice.objects.filter(Q(assigned_student=stu) | Q(assigned_students=stu)).select_related('assigned_warden').first()
     writer.writerow(['SECTION', 'ASSIGNED DEVICE & SUPERVISING WARDEN'])
     writer.writerow(['Device ID', 'Device Name', 'Status', 'Supervising Warden', 'Warden Code', 'Hostel Block'])
     if dev:
@@ -1414,13 +1417,22 @@ def student_status(request):
 
 # --- 8. CALLING DURATION RULES & LIMITS ---
 @transaction.atomic
+def get_calling_policy_school(request):
+    from django.core.exceptions import PermissionDenied
+
+    profile = SchoolAdminProfile.objects.filter(user=request.user, status='Active').select_related('school').first()
+    if not profile:
+        raise PermissionDenied('An active school administrator profile is required.')
+    return profile.school
+
+
 def calling_duration(request):
     """Manage school calling frequency (Daily 5/10/15m vs Weekly 1x/2x), plan type (Validity vs Pay-Per-Minute), and class overrides."""
     from django import forms
     from django.contrib import messages
     from django.urls import reverse
 
-    school = get_current_school(request)
+    school = get_calling_policy_school(request)
     if request.method == 'POST':
         school = School.objects.select_for_update().get(pk=school.pk)
     global_rule = get_global_duration_rule()
@@ -1454,69 +1466,27 @@ def calling_duration(request):
                 self.add_error('max_call', 'The per-call limit must fit within the daily limit.')
             return data
 
-    if request.method == 'POST' and request.POST.get('action') == 'save_school_policy':
+    policy_post = request.method == 'POST' and request.POST.get('action') == 'save_school_policy'
+    policy_form = SchoolCallingPolicyForm(
+        request.POST if policy_post else None, instance=school,
+        ceiling=global_rule.hard_max_call_duration, readonly=is_franchise_managed,
+    )
+    if policy_post:
         if is_franchise_managed:
-            messages.error(request, 'School-wide calling policies are managed by your Franchise Partner.')
+            return HttpResponse('This policy is managed by the school\'s franchise.', status=403)
+        if policy_form.is_valid():
+            policy_form.save()
+            messages.success(request, 'School calling policy saved.')
             return redirect(reverse('source2destination:school_admin_calling_duration'))
 
-        freq_type = request.POST.get('calling_frequency_type', 'daily')
-        if freq_type not in ('daily', 'weekly'):
-            freq_type = 'daily'
-
-        daily_choice = int(request.POST.get('daily_limit_choice') or 15)
-        if daily_choice not in (5, 10, 15):
-            daily_choice = 15
-
-        weekly_calls = int(request.POST.get('weekly_call_limit') or 1)
-        if weekly_calls not in (1, 2):
-            weekly_calls = 1
-
-        weekly_max_dur = max(1, min(call_ceiling, int(request.POST.get('weekly_max_call_duration') or 10)))
-
-        billing_type = request.POST.get('billing_plan_type', 'validity')
-        if billing_type not in ('validity', 'pay_per_minute'):
-            billing_type = 'validity'
-
-        auto_cutoff = max(1, min(call_ceiling, int(request.POST.get('auto_cutoff_minutes') or 5)))
-        default_val_days = max(1, min(365, int(request.POST.get('default_validity_days') or 30)))
-        try:
-            rate_val = max(0.10, float(request.POST.get('rate_per_minute') or 1.00))
-        except (ValueError, TypeError):
-            rate_val = 1.00
-
-        school.calling_frequency_type = freq_type
-        school.daily_duration_cap = daily_choice
-        school.weekly_call_limit = weekly_calls
-        school.weekly_max_call_duration = weekly_max_dur
-        school.billing_plan_type = billing_type
-        school.auto_cutoff_minutes = auto_cutoff
-        school.default_validity_days = default_val_days
-        school.rate_per_minute = rate_val
-        school.save(update_fields=[
-            'calling_frequency_type', 'daily_duration_cap', 'weekly_call_limit',
-            'weekly_max_call_duration', 'billing_plan_type', 'auto_cutoff_minutes',
-            'default_validity_days', 'rate_per_minute'
-        ])
-
-        effective_per_call = auto_cutoff if billing_type == 'validity' else (weekly_max_dur if freq_type == 'weekly' else daily_choice)
-        saved_rule = CampusDurationRule.objects.filter(
-            school=school, academic_class__isnull=True, scope=CallingDurationEngine.SCHOOL_SCOPE
-        ).order_by('pk').first() or CampusDurationRule(school=school, scope=CallingDurationEngine.SCHOOL_SCOPE)
-        saved_rule.max_call_duration = min(call_ceiling, effective_per_call)
-        saved_rule.daily_cumulative_limit = min(daily_ceiling, daily_choice)
-        saved_rule.save()
-
-        messages.success(request, 'School calling frequency and plan configuration saved.')
-        return redirect(reverse('source2destination:school_admin_calling_duration'))
-
-    form = DurationForm(request.POST if request.method == 'POST' else None,
+    form = DurationForm(request.POST if request.method == 'POST' and not policy_post else None,
                         initial={'max_call': max_call, 'daily_limit': daily_limit})
     for field in form.fields.values():
         field.widget.attrs.update({'class': 's2d-input', 'style': 'max-width: 120px'})
         if not can_edit:
             field.widget.attrs['disabled'] = 'disabled'
 
-    if request.method == 'POST':
+    if request.method == 'POST' and not policy_post:
         if not can_edit:
             messages.error(request, 'School-wide call time limits are controlled by your Franchise Partner. Select a specific class to set a lower limit.')
             return redirect(reverse('source2destination:school_admin_calling_duration'))
@@ -1529,9 +1499,6 @@ def calling_duration(request):
             saved_rule.max_call_duration = form.cleaned_data['max_call']
             saved_rule.daily_cumulative_limit = form.cleaned_data['daily_limit']
             saved_rule.save()
-            if selected_class is None:
-                school.daily_duration_cap = saved_rule.daily_cumulative_limit
-                school.save(update_fields=['daily_duration_cap'])
             messages.success(request, 'Calling duration limits saved.')
             url = reverse('source2destination:school_admin_calling_duration')
             return redirect(f'{url}?scope={selected_class.pk}' if selected_class else url)
@@ -1540,6 +1507,7 @@ def calling_duration(request):
         'school': school, 'is_franchise_managed': is_franchise_managed, 'can_edit': can_edit,
         'global_rule': global_rule, 'standard_cap': campus_per_call, 'campus_daily': campus_daily,
         'classes': classes, 'selected_class': selected_class, 'class_rule': rule,
+        'policy_form': policy_form, 'policy_school': school, 'policy_readonly': is_franchise_managed,
         'selected_max_call': max_call, 'selected_daily': daily_limit,
         'call_ceiling': call_ceiling, 'daily_ceiling': daily_ceiling, 'form': form,
     }
@@ -1669,7 +1637,7 @@ def validity_overview(request):
 # --- 11. RECHARGES MANAGEMENT & FINANCIAL LEDGER ---
 def recharges_overview(request):
     """School Admin: Recharge desk overview and history."""
-    school = get_current_school(request)
+    school = get_calling_policy_school(request)
     recharges_qs = StudentRecharge.objects.filter(school=school).select_related('student', 'plan').order_by('-created_at')
 
     recharges_data = [
@@ -1700,66 +1668,39 @@ def recharges_overview(request):
 
 def student_recharge(request):
     """School Admin: Apply Validity-Based Plan or Pay-Per-Minute top-up for a student."""
-    school = get_current_school(request)
+    from django.contrib import messages
+
+    school = get_calling_policy_school(request)
     students = Student.objects.filter(school=school).order_by('name')
     plans = RechargePlan.objects.filter(
-        Q(school=school) | Q(school__isnull=True), status='Active'
-    ).order_by('plan_type', 'price')
+        Q(school=school) | Q(school__isnull=True), status='Active', plan_type=school.billing_plan_type,
+    ).order_by('price')
 
-    if request.method == "POST":
-        student_id = request.POST.get('student_id')
+    if request.method == 'POST':
+        student_id = (request.POST.get('student_id') or '').strip()
         plan_id = (request.POST.get('plan_id') or '').strip()
-        recharge_type = request.POST.get('recharge_type') or (school.billing_plan_type if school else 'validity')
-        payment_mode = request.POST.get('payment_mode', 'Campus Bursar Desk Ledger')
-        voucher_ref = request.POST.get('voucher_ref', '')
+        student = students.filter(
+            Q(code=student_id) | Q(calling_code=student_id) | Q(pk=student_id if student_id.isdecimal() else 0),
+        ).first() if student_id else None
+        plan = plans.filter(code=plan_id).first() if plan_id else None
+        try:
+            if not student or (plan_id and not plan):
+                raise ValueError('Select an eligible student and recharge plan.')
+            RechargeService.process_recharge(
+                student, plan=plan, amount=None if plan else request.POST.get('amount'),
+                validity_days=request.POST.get('validity_days'),
+                payment_mode=request.POST.get('payment_mode') or 'Campus Bursar Desk Ledger',
+                voucher_ref=(request.POST.get('voucher_ref') or '')[:128],
+            )
+        except ValueError as exc:
+            messages.error(request, str(exc))
+        else:
+            messages.success(request, 'Recharge applied.')
+            return redirect('/school-admin/recharges/overview.html')
 
-        student = Student.objects.filter(
-            Q(code=student_id) | Q(calling_code=student_id) | Q(id=student_id if str(student_id).isdigit() else 0),
-            school=school
-        ).first()
-        plan = RechargePlan.objects.filter(
-            Q(code=plan_id) | Q(id=plan_id if str(plan_id).isdigit() else 0)
-        ).first() if plan_id else None
-
-        if student:
-            if plan:
-                RechargeService.process_recharge(
-                    student=student,
-                    plan=plan,
-                    payment_mode=payment_mode,
-                    voucher_ref=voucher_ref
-                )
-            elif recharge_type == 'pay_per_minute':
-                amount = float(request.POST.get('amount') or 100)
-                RechargeService.process_recharge(
-                    student=student,
-                    plan=None,
-                    amount=amount,
-                    validity_days=0,
-                    plan_type='pay_per_minute',
-                    payment_mode=payment_mode,
-                    voucher_ref=voucher_ref
-                )
-            else:
-                days = int(request.POST.get('validity_days') or (school.default_validity_days if school else 30))
-                amount = float(request.POST.get('amount') or 0)
-                RechargeService.process_recharge(
-                    student=student,
-                    plan=None,
-                    amount=amount,
-                    validity_days=days,
-                    plan_type='validity',
-                    payment_mode=payment_mode,
-                    voucher_ref=voucher_ref
-                )
-        return redirect('/school-admin/recharges/overview.html')
-
-    context = {
-        "school": school,
-        "students": students,
-        "plans": plans,
-    }
-    return render(request, 'school-admin/recharges/student-recharge.html', context)
+    return render(request, 'school-admin/recharges/student-recharge.html', {
+        'school': school, 'students': students, 'plans': plans,
+    })
 
 
 # --- 12. CALL HISTORY & TELEMETRY LOGS ---
@@ -1961,10 +1902,15 @@ def hostel_warden_details(request):
 # --- 14. DEVICE ASSIGNMENT MANAGEMENT ---
 def device_assignments_list(request):
     """
-    School Admin: Calling Booths & Device Assignments.
+    School Admin: Calling Booths, Gender Policy & Multi-Student Device Assignments.
     """
     school = get_current_school(request)
-    devices = KioskDevice.objects.filter(school=school).select_related('assigned_student', 'assigned_warden').order_by('name') if school else KioskDevice.objects.none()
+    devices = (
+        KioskDevice.objects.filter(school=school)
+        .select_related('assigned_student', 'assigned_warden')
+        .prefetch_related('assigned_students')
+        .order_by('name')
+    ) if school else KioskDevice.objects.none()
     assignments = DeviceAssignment.objects.filter(school=school).select_related('device', 'student', 'warden') if school else DeviceAssignment.objects.none()
 
     online_count = devices.filter(status='Online').count()
@@ -1973,16 +1919,26 @@ def device_assignments_list(request):
 
     devices_data = []
     for d in devices:
-        if d.assigned_student and d.assigned_warden:
-            assigned_mode = f"Student: {d.assigned_student.name} ({d.assigned_student.code}) · Warden: {d.assigned_warden.name}"
-        elif d.assigned_student:
-            assigned_mode = f"Student: {d.assigned_student.name} ({d.assigned_student.code})"
+        multi_students = list(d.assigned_students.all())
+        if d.assigned_student and all(s.id != d.assigned_student_id for s in multi_students):
+            multi_students.append(d.assigned_student)
+
+        gender_label = "Male Only" if d.allowed_gender == "Male" else ("Female Only" if d.allowed_gender == "Female" else "All Genders")
+
+        if multi_students:
+            names_preview = ", ".join(s.name for s in multi_students[:3])
+            if len(multi_students) > 3:
+                names_preview += f" +{len(multi_students) - 3} more"
+            assigned_mode = f"{gender_label} · {len(multi_students)} Student(s): {names_preview}"
+        elif d.allowed_gender in ('Male', 'Female'):
+            assigned_mode = f"{gender_label} · All {d.allowed_gender} Students"
         elif d.assigned_warden:
-            assigned_mode = f"Warden: {d.assigned_warden.name} ({d.assigned_warden.code})"
-        elif d.assigned_wing:
-            assigned_mode = f"Wing: {d.assigned_wing} ({d.hostel_block})"
+            assigned_mode = f"{gender_label} · Warden: {d.assigned_warden.name}"
         else:
-            assigned_mode = "Unassigned / Available"
+            assigned_mode = f"{gender_label} · Shared Campus Booth"
+
+        if d.assigned_warden:
+            assigned_mode += f" (Warden: {d.assigned_warden.name})"
 
         devices_data.append({
             "id": d.device_id,
@@ -1990,18 +1946,20 @@ def device_assignments_list(request):
             "model": d.name,
             "schoolId": school.code if school else "",
             "wingLocation": d.hostel_block,
+            "allowedGender": d.allowed_gender,
+            "genderLabel": gender_label,
             "assignedMode": assigned_mode,
+            "assignedCount": len(multi_students),
             "enrollmentStatus": "Enrolled",
             "onlineStatus": d.status,
             "lastHeartbeat": d.last_heartbeat.strftime("%H:%M Today") if d.last_heartbeat else "Just now",
-            "status": "Active" if (d.assigned_student or d.assigned_warden or d.assigned_wing) else "Available",
-            "assignedStudentId": d.assigned_student.id if d.assigned_student else None,
-            "assignedStudentCode": d.assigned_student.code if d.assigned_student else "",
-            "assignedStudentName": d.assigned_student.name if d.assigned_student else "",
+            "status": "Active" if (multi_students or d.allowed_gender != 'All' or d.assigned_warden) else "Available",
+            "assignedStudentId": multi_students[0].id if len(multi_students) == 1 else None,
+            "assignedStudentIds": [s.id for s in multi_students],
             "assignedWardenId": d.assigned_warden.id if d.assigned_warden else None,
             "assignedWardenName": d.assigned_warden.name if d.assigned_warden else "",
             "assignmentType": d.assignment_type,
-            "isAssigned": bool(d.assigned_student or d.assigned_warden or d.assigned_wing),
+            "isAssigned": bool(multi_students or d.allowed_gender != 'All' or d.assigned_warden),
         })
 
     context = {
@@ -2018,22 +1976,37 @@ def device_assignments_list(request):
 
 def device_assign(request):
     """
-    School Admin: Assign Device 1-to-1 to Student with Supervising Hostel Warden.
-    Only unassigned devices and unassigned active students appear in dropdowns.
+    School Admin: Assign a device by Gender Service (Male Only / Female Only / All)
+    and optionally bind multiple matching students + a supervising warden.
     """
     school = get_current_school(request)
     devices = (
-        KioskDevice.objects.filter(Q(school=school) | Q(school__isnull=True), assigned_student__isnull=True)
+        KioskDevice.objects.filter(Q(school=school) | Q(school__isnull=True))
+        .prefetch_related('assigned_students')
+        .select_related('assigned_student', 'assigned_warden')
         .order_by('name')
     ) if school else KioskDevice.objects.none()
-    students = (
-        Student.objects.filter(school=school, status='Active', assigned_devices__isnull=True)
-        .order_by('name')
-    ) if school else Student.objects.none()
+    students = Student.objects.filter(school=school, status='Active').order_by('name') if school else Student.objects.none()
     wardens = HostelWarden.objects.filter(school=school).order_by('name') if school else HostelWarden.objects.none()
 
     error = None
-    preselected_device = (request.GET.get('device') or request.POST.get('device_id') or '').strip()
+    preselected_device_id = (request.GET.get('device') or request.POST.get('device_id') or '').strip()
+    selected_device_obj = None
+    if preselected_device_id:
+        selected_device_obj = devices.filter(device_id=preselected_device_id).first()
+    elif devices.count() == 1:
+        selected_device_obj = devices.first()
+
+    devices_meta = {}
+    for d in devices:
+        ids = list(d.assigned_students.values_list('id', flat=True))
+        if d.assigned_student_id and d.assigned_student_id not in ids:
+            ids.append(d.assigned_student_id)
+        devices_meta[d.device_id] = {
+            "allowed_gender": d.allowed_gender,
+            "student_ids": ids,
+            "warden_id": str(d.assigned_warden_id) if d.assigned_warden_id else "",
+        }
 
     if request.method == "POST":
         device_id = (request.POST.get('device_id') or '').strip()
@@ -2042,73 +2015,94 @@ def device_assign(request):
             Q(school=school) | Q(school__isnull=True)
         ).first()
 
+        raw_gender = (request.POST.get('allowed_gender') or 'All').strip().lower()
+        allowed_gender = 'Male' if raw_gender == 'male' else ('Female' if raw_gender == 'female' else 'All')
+
+        raw_student_ids = request.POST.getlist('student_ids')
+        single_sid = (request.POST.get('student_id') or '').strip()
+        if single_sid and single_sid not in raw_student_ids:
+            raw_student_ids.append(single_sid)
+        clean_sids = [int(x) for x in raw_student_ids if str(x).isdigit()]
+
+        warden_id = (request.POST.get('warden_id') or request.POST.get('warden') or '').strip()
+        warden = HostelWarden.objects.filter(
+            (Q(id=int(warden_id)) if str(warden_id).isdigit() else Q()) | Q(code=warden_id),
+            school=school
+        ).first() if warden_id else None
+
+        selected_students = list(Student.objects.filter(id__in=clean_sids, school=school, status='Active')) if clean_sids else []
+
         if not device:
             error = "Device is not enrolled in MDM or does not exist for this campus."
-        elif device.status == 'Offline':
-            error = "Device is currently Offline. Please ensure kiosk heartbeat is restored before assignment."
-        elif device.assigned_student is not None:
-            error = f"Device {device.device_id} is already assigned to student {device.assigned_student.name} ({device.assigned_student.code}). Please unassign it first."
-        else:
-            student_id = (request.POST.get('student_id') or '').strip()
-            warden_id = (request.POST.get('warden_id') or request.POST.get('warden') or '').strip()
+        elif device.status == 'Maintenance':
+            error = "Device is in Maintenance status and cannot be assigned right now."
+        elif allowed_gender in ('Male', 'Female'):
+            mismatched = [s for s in selected_students if (s.gender or '').strip().lower() != allowed_gender.lower()]
+            if mismatched:
+                names = ", ".join(f"{s.name} ({s.gender})" for s in mismatched[:3])
+                error = f"Gender mismatch: Cannot assign {names} to a {allowed_gender} Only device."
 
-            student = Student.objects.filter(
-                (Q(id=int(student_id)) if str(student_id).isdigit() else Q()) | Q(code=student_id) | Q(calling_code=student_id),
-                school=school,
-                status='Active'
-            ).first() if student_id else None
+        if not error and device:
+            assigned_by = (
+                request.user.get_full_name()
+                if getattr(request, 'user', None) and request.user.is_authenticated and request.user.get_full_name()
+                else "Campus Admin"
+            )
 
-            warden = HostelWarden.objects.filter(
-                (Q(id=int(warden_id)) if str(warden_id).isdigit() else Q()) | Q(code=warden_id),
-                school=school
-            ).first() if warden_id else None
+            device.allowed_gender = allowed_gender
+            device.assigned_warden = warden
+            device.assigned_student = selected_students[0] if len(selected_students) == 1 else None
+            device.assignment_type = 'Student' if selected_students else 'Shared'
+            device.assigned_wing = f"{allowed_gender} Wing" if allowed_gender != 'All' else "All Students"
+            if warden and warden.hostel_block:
+                device.hostel_block = warden.hostel_block
+            device.save(update_fields=['allowed_gender', 'assigned_student', 'assigned_warden', 'assigned_wing', 'assignment_type', 'hostel_block'])
+            device.assigned_students.set(selected_students)
 
-            if not student:
-                error = "Please select a valid unassigned active student."
-            elif KioskDevice.objects.filter(school=school, assigned_student=student).exists():
-                error = f"Student {student.name} ({student.code}) already has an assigned device. Please unassign their existing device first."
-            elif not warden:
-                error = "Please select a supervising hostel warden for this device."
+            DeviceAssignment.objects.filter(device=device, status='Active').update(status='Released')
+            if selected_students:
+                for stu in selected_students:
+                    DeviceAssignment.objects.create(
+                        school=school,
+                        device=device,
+                        student=stu,
+                        warden=warden,
+                        assignment_type='Student',
+                        academic_class=stu.class_name,
+                        hostel_wing=stu.hostel_wing or (warden.hostel_block if warden else device.hostel_block),
+                        assigned_by=assigned_by,
+                        status='Active'
+                    )
             else:
-                assigned_by = (
-                    request.user.get_full_name()
-                    if getattr(request, 'user', None) and request.user.is_authenticated and request.user.get_full_name()
-                    else "Campus Admin"
-                )
-
-                device.assigned_student = student
-                device.assigned_warden = warden
-                device.assigned_wing = ""
-                device.assignment_type = 'Student'
-                device.hostel_block = student.hostel_wing or warden.hostel_block
-                device.save(update_fields=['assigned_student', 'assigned_warden', 'assigned_wing', 'assignment_type', 'hostel_block'])
-
                 DeviceAssignment.objects.create(
                     school=school,
                     device=device,
-                    student=student,
+                    student=None,
                     warden=warden,
-                    assignment_type='Student',
-                    academic_class=student.class_name,
-                    hostel_wing=student.hostel_wing or warden.hostel_block,
+                    assignment_type='Warden' if warden else 'Student',
+                    academic_class=f"{allowed_gender} Students",
+                    hostel_wing=warden.hostel_block if warden else device.hostel_block,
                     assigned_by=assigned_by,
                     status='Active'
                 )
-                is_ajax = (
-                    request.headers.get('x-requested-with') == 'XMLHttpRequest'
-                    or 'application/json' in request.headers.get('accept', '')
-                    or request.content_type == 'application/json'
-                )
-                if is_ajax:
-                    return JsonResponse({"status": "success", "message": f"Device {device.device_id} bound to {student.name} (Warden: {warden.name}).", "device_id": device.device_id})
-                return redirect('/school-admin/device-assignments/list.html?assigned=1')
+
+            is_ajax = (
+                request.headers.get('x-requested-with') == 'XMLHttpRequest'
+                or 'application/json' in request.headers.get('accept', '')
+                or request.content_type == 'application/json'
+            )
+            msg = f"Device {device.device_id} set to {allowed_gender} service ({len(selected_students)} specific student(s))."
+            if is_ajax:
+                return JsonResponse({"status": "success", "message": msg, "device_id": device.device_id})
+            return redirect('/school-admin/device-assignments/list.html?assigned=1')
 
     context = {
         "school": school,
         "devices": devices,
         "students": students,
         "wardens": wardens,
-        "preselected_device": preselected_device,
+        "preselected_device": selected_device_obj.device_id if selected_device_obj else preselected_device_id,
+        "devices_meta_json": json.dumps(devices_meta),
         "error": error,
     }
     return render(request, 'school-admin/device-assignments/assign.html', context)
@@ -2116,8 +2110,7 @@ def device_assign(request):
 
 def device_unassign(request):
     """
-    School Admin: Unbind / Release Device from Student or Wing.
-    Releases the hardware lock and marks device available.
+    School Admin: Release Device assignments & reset gender policy to All.
     """
     school = get_current_school(request)
     device_id = (request.POST.get('device_id') or request.GET.get('device_id') or '').strip()
@@ -2128,10 +2121,12 @@ def device_unassign(request):
         ).first()
         if device:
             device.assigned_student = None
+            device.assigned_students.clear()
             device.assigned_warden = None
             device.assigned_wing = ""
-            device.assignment_type = 'Student'
-            device.save(update_fields=['assigned_student', 'assigned_warden', 'assigned_wing', 'assignment_type'])
+            device.allowed_gender = 'All'
+            device.assignment_type = 'Shared'
+            device.save(update_fields=['assigned_student', 'assigned_warden', 'assigned_wing', 'allowed_gender', 'assignment_type'])
             DeviceAssignment.objects.filter(device=device, status='Active').update(status='Released')
 
     is_ajax = (
@@ -2140,7 +2135,7 @@ def device_unassign(request):
         or request.content_type == 'application/json'
     )
     if is_ajax:
-        return JsonResponse({"status": "success", "message": "Device unassigned and marked available."})
+        return JsonResponse({"status": "success", "message": "Device unassigned and reset to All Genders."})
     return redirect('/school-admin/device-assignments/list.html?unassigned=1')
 
 
@@ -2339,8 +2334,6 @@ def school_settings(request):
             # Note: admin_email and admin_phone are locked and cannot be changed by School Admin
             if 'hostel_blocks_count' in request.POST and request.POST['hostel_blocks_count'].isdigit():
                 school.hostel_blocks_count = int(request.POST['hostel_blocks_count'])
-            if 'daily_duration_cap' in request.POST and request.POST['daily_duration_cap'].isdigit():
-                school.daily_duration_cap = int(request.POST['daily_duration_cap'])
             if 'calling_window_start' in request.POST:
                 school.calling_window_start = request.POST['calling_window_start']
             if 'calling_window_end' in request.POST:

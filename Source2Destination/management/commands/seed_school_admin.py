@@ -13,7 +13,7 @@ from django.utils import timezone
 from Source2Destination.models import (
     School, AcademicClass, ClassSection, Student, Guardian, StudentStatusLog,
     CampusDurationRule, CallingScheduleRule, StudentScheduleException,
-    RechargePlan, StudentRecharge, CallRecord, KioskDevice, DeviceAssignment, HostelWarden
+    CallRecord, KioskDevice, DeviceAssignment, HostelWarden
 )
 
 
@@ -67,7 +67,6 @@ class Command(BaseCommand):
 
         # 2. Purge stale/duplicate SCH-1001 child records cleanly
         CallRecord.objects.filter(school=school).delete()
-        StudentRecharge.objects.filter(school=school).delete()
         DeviceAssignment.objects.filter(school=school).delete()
         KioskDevice.objects.filter(school=school).delete()
         HostelWarden.objects.filter(school=school).delete()
@@ -308,48 +307,7 @@ class Command(BaseCommand):
             reason='Parent stationed in Singapore (SGT timezone exception)',
         )
 
-        # 8. Standardized INR Recharge Plans & 18 Student Recharges
-        plan_specs = [
-            ('RPL-INR-01', 'Weekend Calling Pass', Decimal('199.00'), 120, 30, 12, 'STARTER'),
-            ('RPL-INR-02', 'Monthly Hostel Pack', Decimal('499.00'), 350, 30, 15, 'MOST POPULAR'),
-            ('RPL-INR-03', 'Quarterly Term Pack', Decimal('999.00'), 800, 90, 15, 'TERM VALUE'),
-            ('RPL-INR-04', 'Annual Boarding Pack', Decimal('1499.00'), 1400, 180, 20, 'ANNUAL'),
-        ]
-        plans = []
-        for p_code, p_name, price, mins_alloc, val_days, cap, badge in plan_specs:
-            plan_obj, _ = RechargePlan.objects.update_or_create(
-                code=p_code,
-                defaults={
-                    'name': p_name,
-                    'price': price,
-                    'minutes_allocated': mins_alloc,
-                    'validity_days': val_days,
-                    'per_call_cap': cap,
-                    'badge_text': badge,
-                    'status': 'Active',
-                }
-            )
-            plans.append(plan_obj)
-
-        for i in range(18):
-            stu = students[i % 22]
-            plan = plans[i % len(plans)]
-            StudentRecharge.objects.create(
-                recharge_id=f"RCG-DV-2026-{3001 + i}",
-                student=stu,
-                school=school,
-                plan=plan,
-                plan_name_cache=plan.name,
-                amount=plan.price,
-                minutes_added=plan.minutes_allocated,
-                validity_days_added=plan.validity_days,
-                payment_mode='UPI Parent Portal' if i % 2 == 0 else 'Campus Bursar Desk',
-                voucher_ref=f"DOON-DESK-2026-{501 + i}",
-                status='Successful',
-                created_at=now - timedelta(days=(i % 25), hours=(i % 6) + 1),
-            )
-
-        # 9. Fresh Live Call Records across ALL 7 Days (including Today) + 30-day Grade Usage
+        # 8. Fresh Live Call Records across ALL 7 Days (including Today) + 30-day Grade Usage
         # Daily pattern: (days_ago, completed_count, restricted_count)
         seven_day_pattern = [
             (6, 9, 1),
@@ -424,5 +382,5 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(
             f"Implanted fresh live data for {school.code} ({school.name}): "
             f"{len(class_specs)} classes, {len(students)} students, {len(warden_specs)} wardens, "
-            f"{len(kiosks)} kiosks, {call_seq - 1001} call records, 18 recharges."
+            f"{len(kiosks)} kiosks, {call_seq - 1001} call records."
         ))

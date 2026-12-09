@@ -522,7 +522,7 @@ def student_add(request):
             secondary_phone=request.POST.get('secondaryPhone') or request.POST.get('secondary_phone', ''),
             pin=request.POST.get('pin', '1234'),
             date_of_birth=dob,
-            wallet_balance=float(request.POST.get('wallet_balance') or 50.00),
+            wallet_balance=float(request.POST.get('wallet_balance') or 0),
             remaining_minutes=int(request.POST.get('remaining_minutes') or 120),
             daily_limit_min=school.daily_duration_cap if school else 15,
             status=request.POST.get('status', 'Active')
@@ -616,71 +616,30 @@ def classes_list(request):
 
 def calling_duration(request):
     """Franchise: Configure territory calling frequency (Daily/Weekly) and plan type (Validity/Pay-Per-Minute)."""
-    franchise = get_current_franchise(request)
-    schools = School.objects.filter(franchise=franchise).order_by('name')
+    from django.contrib import messages
+    from django.shortcuts import get_object_or_404
+    from .plan_forms import SchoolCallingPolicyForm
+
+    franchise = Franchise.objects.filter(user=request.user, status='Active').first()
+    schools = School.objects.filter(franchise=franchise).order_by('name') if franchise else School.objects.none()
     global_rule = get_global_duration_rule()
+    school_id = request.POST.get('school') if request.method == 'POST' else request.GET.get('school')
+    school = get_object_or_404(schools, pk=school_id) if school_id and school_id.isdecimal() else None
+    if request.method == 'POST' and not school:
+        raise Http404('Select an assigned school.')
+    form = SchoolCallingPolicyForm(
+        request.POST if request.method == 'POST' else None,
+        instance=school, ceiling=global_rule.hard_max_call_duration,
+    ) if school else None
+    if request.method == 'POST' and form.is_valid():
+        form.save()
+        messages.success(request, 'School calling policy saved.')
+        return redirect(f'?school={school.pk}')
 
-    if request.method == "POST":
-        target_school = request.POST.get('target_school')
-        freq_type = request.POST.get('calling_frequency_type', 'daily')
-        if freq_type not in ('daily', 'weekly'):
-            freq_type = 'daily'
-
-        daily_choice = int(request.POST.get('daily_limit_choice') or 15)
-        if daily_choice not in (5, 10, 15):
-            daily_choice = 15
-
-        weekly_calls = int(request.POST.get('weekly_call_limit') or 1)
-        if weekly_calls not in (1, 2):
-            weekly_calls = 1
-
-        weekly_max_dur = min(global_rule.hard_max_call_duration, max(1, int(request.POST.get('weekly_max_call_duration') or 10)))
-        billing_type = request.POST.get('billing_plan_type', 'validity')
-        if billing_type not in ('validity', 'pay_per_minute'):
-            billing_type = 'validity'
-
-        auto_cutoff = min(global_rule.hard_max_call_duration, max(1, int(request.POST.get('auto_cutoff_minutes') or 5)))
-        default_val_days = max(1, min(365, int(request.POST.get('default_validity_days') or 30)))
-        try:
-            rate_val = max(0.10, float(request.POST.get('rate_per_minute') or 1.00))
-        except (ValueError, TypeError):
-            rate_val = 1.00
-
-        effective_per_call = auto_cutoff if billing_type == 'validity' else (weekly_max_dur if freq_type == 'weekly' else daily_choice)
-
-        target_qs = schools
-        if target_school and target_school != "All Assigned Schools (Territory Default)":
-            target_qs = schools.filter(Q(code=target_school) | Q(name=target_school))
-
-        for sch in target_qs:
-            sch.calling_frequency_type = freq_type
-            sch.daily_duration_cap = daily_choice
-            sch.weekly_call_limit = weekly_calls
-            sch.weekly_max_call_duration = weekly_max_dur
-            sch.billing_plan_type = billing_type
-            sch.auto_cutoff_minutes = auto_cutoff
-            sch.default_validity_days = default_val_days
-            sch.rate_per_minute = rate_val
-            sch.save(update_fields=[
-                'calling_frequency_type', 'daily_duration_cap', 'weekly_call_limit',
-                'weekly_max_call_duration', 'billing_plan_type', 'auto_cutoff_minutes',
-                'default_validity_days', 'rate_per_minute'
-            ])
-            rule, _ = CampusDurationRule.objects.get_or_create(
-                school=sch, academic_class__isnull=True, scope="School-Wide Default"
-            )
-            rule.max_call_duration = min(global_rule.hard_max_call_duration, effective_per_call)
-            rule.daily_cumulative_limit = min(global_rule.max_daily_student_cap, daily_choice)
-            rule.save()
-
-        return redirect('/franchise/calling-duration/index.html')
-
-    context = {
-        "franchise": franchise,
-        "schools": schools,
-        "global_rule": global_rule,
-    }
-    return render(request, 'franchise/calling-duration/index.html', context)
+    return render(request, 'franchise/calling-duration/index.html', {
+        'franchise': franchise, 'global_rule': global_rule,
+        'policy_schools': schools, 'policy_school': school, 'policy_form': form,
+    })
 
 
 def calling_schedules(request):
@@ -756,8 +715,9 @@ def validity_overview(request):
 
 def recharges_overview(request):
     """Franchise: Territory recharge requests and credit allocations."""
-    franchise = get_current_franchise(request)
-    recharges_qs = StudentRecharge.objects.filter(school__franchise=franchise).select_related('student', 'school').order_by('-created_at')
+    franchise = Franchise.objects.filter(user=request.user, status='Active').first()
+    recharges_qs = StudentRecharge.objects.filter(school__franchise=franchise) if franchise else StudentRecharge.objects.none()
+    recharges_qs = recharges_qs.select_related('student', 'school').order_by('-created_at')
 
     recharges_data = [
         {
@@ -1037,7 +997,6 @@ def bulk_upload(request):
                     guardian_name=guardian,
                     pin=pin,
                     date_of_birth=dob,
-                    wallet_balance=50.00,
                     remaining_minutes=minutes,
                     daily_limit_min=target_school.daily_duration_cap if target_school else 15,
                     status='Active'

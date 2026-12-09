@@ -31,23 +31,23 @@
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3 pb-2 border-bottom border-s2d">
           <div class="d-flex align-items-center gap-2">
             <span class="d-inline-block" style="width:8px;height:8px;border-radius:50%;background:#0284c7;"></span>
-            <span class="fw-semibold text-heading" style="font-size:0.92rem;">Assign Device (1-to-1 Student &amp; Warden Binding)</span>
+            <span class="fw-semibold text-heading" style="font-size:0.92rem;">Configure Device Gender Service &amp; Multi-Student Access</span>
           </div>
           <div class="d-flex align-items-center gap-2"><a href="list.html" class="btn-s2d btn-s2d-secondary"><i data-lucide="arrow-left"></i><span>Device Fleet</span></a></div>
         </div>
         {% if error %}
         <div class="s2d-callout rose mb-4"><i data-lucide="alert-triangle"></i><div><strong>Assignment Error:</strong> {{ error }}</div></div>
         {% else %}
-        <div class="s2d-callout sky mb-4"><i data-lucide="info"></i><div><strong>Hardware Assignment:</strong> Pair an unassigned enrolled handset 1-to-1 with a student and select the supervising hostel warden who holds the phone.</div></div>
+        <div class="s2d-callout sky mb-4"><i data-lucide="info"></i><div><strong>Gender-By-Service &amp; Multi-Student Assignment:</strong> Set whether this device serves <strong>Male Only</strong>, <strong>Female Only</strong>, or <strong>All Genders</strong>. You can leave specific students unchecked to allow all students of that gender, or select multiple students from the checklist below.</div></div>
         {% endif %}
         <div class="s2d-card"><div class="s2d-card-body">
           <form method="POST" action="assign.html">
             {% csrf_token %}
             <div class="row g-3">
-              <div class="col-md-12 s2d-field">
-                <label class="s2d-label">Enrolled Handset (Unassigned Only) <span class="req-star">*</span></label>
+              <div class="col-md-6 s2d-field">
+                <label class="s2d-label">Enrolled Handset <span class="req-star">*</span></label>
                 <select name="device_id" class="s2d-select" required id="deviceSelect">
-                  <option value="">-- Select Available Handset --</option>
+                  <option value="">-- Select Handset --</option>
                   {% for d in devices %}
                   <option value="{{ d.device_id }}" 
                           data-name="{{ d.name }}" 
@@ -55,15 +55,25 @@
                           data-status="{{ d.status }}" 
                           data-battery="{{ d.battery_level }}" 
                           data-signal="{{ d.signal_strength }}" 
-                          data-bound="Available (Ready to Assign)"
-                          {% if preselected_device == d.device_id or devices|length == 1 %}selected{% endif %}>
-                    📱 {{ d.name }} [{{ d.device_id }}] — (Available)
+                          data-gender="{{ d.allowed_gender }}"
+                          {% if preselected_device == d.device_id %}selected{% endif %}>
+                    {{ d.name }} [{{ d.device_id }}] · {{ d.allowed_gender }} ({{ d.status }})
                   </option>
                   {% empty %}
-                  <option value="" disabled>All enrolled devices are currently assigned</option>
+                  <option value="" disabled>No enrolled devices found</option>
                   {% endfor %}
                 </select>
-                <span class="s2d-hint">Only unassigned devices appear here. Assigned devices are hidden until released.</span>
+                <span class="s2d-hint">Multiple students can share the same device; select a device to configure or update its access.</span>
+              </div>
+
+              <div class="col-md-6 s2d-field">
+                <label class="s2d-label">Gender Service Restriction <span class="req-star">*</span></label>
+                <select name="allowed_gender" class="s2d-select" id="genderSelect" required>
+                  <option value="Male">Male Only (Only Male students can log in)</option>
+                  <option value="Female">Female Only (Only Female students can log in)</option>
+                  <option value="All">All Genders (Shared Campus Kiosk)</option>
+                </select>
+                <span class="s2d-hint">Students of the opposite gender will be blocked from logging into this device.</span>
               </div>
 
               <!-- Live Selected Device Preview Card -->
@@ -82,55 +92,92 @@
                     <div class="d-flex align-items-center gap-3" style="font-size:0.82rem;">
                       <div><span class="text-muted">Status:</span> <span class="badge bg-success-subtle text-success fw-semibold" id="prevStatus">Online</span></div>
                       <div><span class="text-muted">Battery:</span> <span class="fw-medium text-heading" id="prevBattery">95%</span></div>
-                      <div><span class="text-muted">Current:</span> <span class="fw-medium text-heading" id="prevBound">Available</span></div>
+                      <div><span class="text-muted">Service:</span> <span class="fw-medium text-heading" id="prevGender">All</span></div>
                     </div>
                   </div>
                 </div>
               </div>
 
-              <!-- Target Student -->
-              <div class="col-md-6 s2d-field">
-                <label class="s2d-label">Target Student (Unassigned Only) <span class="req-star">*</span></label>
-                <select name="student_id" class="s2d-select" id="studentSelect" required>
-                  <option value="">-- Choose Student to Bind to this Handset --</option>
+              <!-- Multi-Student Selection -->
+              <div class="col-md-8 s2d-field">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                  <label class="s2d-label mb-0">Assign Specific Students (Optional — Multi-Select)</label>
+                  <div class="d-flex align-items-center gap-2">
+                    <input type="text" id="studentFilterInput" class="s2d-input" style="height:30px;max-width:210px;font-size:0.8rem;" placeholder="Search name or code...">
+                    <button type="button" class="btn-s2d btn-s2d-secondary btn-xs-s2d" id="btnSelectAllVisible">Select All Matching</button>
+                    <button type="button" class="btn-s2d btn-s2d-secondary btn-xs-s2d" id="btnClearStudents">Clear (All of Gender)</button>
+                  </div>
+                </div>
+                <div id="studentsChecklist" class="border rounded-3 p-2" style="max-height:240px;overflow-y:auto;border-color:var(--s2d-border)!important;background:#fff;">
                   {% for s in students %}
-                  <option value="{{ s.id }}">
-                    {{ s.code }} · {{ s.name }} ({{ s.class_name }} - {{ s.section }}{% if s.hostel_wing %} · {{ s.hostel_wing }}{% endif %})
-                  </option>
+                  <label class="d-flex align-items-center justify-content-between px-2 py-2 rounded student-check-row" data-gender="{{ s.gender }}" data-search="{{ s.name|lower }} {{ s.code|lower }} {{ s.class_name|lower }}" style="cursor:pointer;border-bottom:1px solid #f1f5f9;">
+                    <span class="d-flex align-items-center gap-2">
+                      <input type="checkbox" name="student_ids" value="{{ s.id }}" class="form-check-input mt-0 student-checkbox">
+                      <span class="fw-medium text-heading" style="font-size:0.86rem;">{{ s.name }}</span>
+                      <span class="mono-code text-muted" style="font-size:0.78rem;">{{ s.code }} · {{ s.class_name }} {{ s.section }}</span>
+                    </span>
+                    <span class="s2d-badge {% if s.gender == 'Female' %}s2d-badge-warning{% else %}s2d-badge-info{% endif %}">{{ s.gender }}</span>
+                  </label>
                   {% empty %}
-                  <option value="" disabled>No unassigned active students available</option>
+                  <div class="text-secondary-s2d text-center py-3">No active students available.</div>
                   {% endfor %}
-                </select>
-                <span class="s2d-hint">Dedicated 1-to-1 handset binding for this student.</span>
+                </div>
+                <span class="s2d-hint" id="selectedCountHint">0 specific students selected (any student matching the Gender Service above can log in).</span>
               </div>
 
-              <!-- Supervising Hostel Warden -->
-              <div class="col-md-6 s2d-field">
-                <label class="s2d-label">Supervising Hostel Warden <span class="req-star">*</span></label>
-                <select name="warden_id" class="s2d-select" id="wardenSelect" required>
-                  <option value="">-- Choose Supervising Hostel Warden --</option>
+              <!-- Supervising Hostel Warden (Optional) -->
+              <div class="col-md-4 s2d-field">
+                <label class="s2d-label">Supervising Hostel Warden (Optional)</label>
+                <select name="warden_id" class="s2d-select" id="wardenSelect">
+                  <option value="">-- Optional: Select Supervising Warden --</option>
                   {% for w in wardens %}
                   <option value="{{ w.id }}">
                     {{ w.code }} · {{ w.name }} ({{ w.hostel_block }})
                   </option>
-                  {% empty %}
-                  <option value="" disabled>No hostel wardens registered</option>
                   {% endfor %}
                 </select>
-                <span class="s2d-hint">Warden who physically holds and supervises this handset. {% if not wardens %}<a href="../hostel-wardens/add.html" class="text-primary fw-semibold">Add a Warden first</a>{% endif %}</span>
+                <span class="s2d-hint">Warden who supervises this hostel booth or shared handset.</span>
               </div>
             </div>
-            <div class="form-actions-bar"><div class="ms-auto d-flex gap-2"><a href="list.html" class="btn-s2d btn-s2d-secondary">Cancel</a><button type="submit" class="btn-s2d btn-s2d-primary"><i data-lucide="check"></i><span>Confirm Device Assignment</span></button></div></div>
+            <div class="form-actions-bar"><div class="ms-auto d-flex gap-2"><a href="list.html" class="btn-s2d btn-s2d-secondary">Cancel</a><button type="submit" class="btn-s2d btn-s2d-primary"><i data-lucide="check"></i><span>Save Device Assignment</span></button></div></div>
           </form>
         </div></div>
 
         <script>
           document.addEventListener('DOMContentLoaded', function() {
-            var deviceSelect = document.getElementById('deviceSelect');
-            var previewCard = document.getElementById('devicePreviewCard');
+            const devicesMeta = {{ devices_meta_json|safe }};
+            const deviceSelect = document.getElementById('deviceSelect');
+            const genderSelect = document.getElementById('genderSelect');
+            const wardenSelect = document.getElementById('wardenSelect');
+            const previewCard = document.getElementById('devicePreviewCard');
+            const filterInput = document.getElementById('studentFilterInput');
+            const hint = document.getElementById('selectedCountHint');
 
-            function updateDevicePreview() {
-              var opt = deviceSelect.options[deviceSelect.selectedIndex];
+            function updateCountHint() {
+              const checked = document.querySelectorAll('.student-checkbox:checked').length;
+              const g = genderSelect.value === 'All' ? 'any gender' : genderSelect.value + ' only';
+              hint.textContent = checked > 0
+                ? `${checked} student(s) assigned exclusively to this device (${g}).`
+                : `No specific student selected — all active students matching "${genderSelect.options[genderSelect.selectedIndex].text}" can log in.`;
+            }
+
+            function filterStudentsByGenderAndQuery() {
+              const g = genderSelect.value;
+              const q = (filterInput.value || '').trim().toLowerCase();
+              document.querySelectorAll('.student-check-row').forEach(row => {
+                const sg = row.getAttribute('data-gender') || '';
+                const sSearch = row.getAttribute('data-search') || '';
+                const genderOk = (g === 'All') || (sg.toLowerCase() === g.toLowerCase());
+                const queryOk = !q || sSearch.includes(q);
+                row.style.display = (genderOk && queryOk) ? '' : 'none';
+                const cb = row.querySelector('.student-checkbox');
+                if (cb && !genderOk) cb.checked = false;
+              });
+              updateCountHint();
+            }
+
+            function loadDeviceMeta() {
+              const opt = deviceSelect.options[deviceSelect.selectedIndex];
               if (!opt || !opt.value) {
                 previewCard.classList.add('d-none');
                 return;
@@ -140,12 +187,43 @@
               document.getElementById('prevId').textContent = opt.getAttribute('data-id') || opt.value;
               document.getElementById('prevStatus').textContent = opt.getAttribute('data-status') || 'Online';
               document.getElementById('prevBattery').textContent = (opt.getAttribute('data-battery') || '95') + '%';
-              document.getElementById('prevBound').textContent = opt.getAttribute('data-bound') || 'Available';
-              if (window.lucide) { lucide.createIcons(); }
+
+              const meta = devicesMeta[opt.value] || { allowed_gender: 'All', student_ids: [], warden_id: '' };
+              genderSelect.value = meta.allowed_gender || 'All';
+              wardenSelect.value = meta.warden_id || '';
+              document.getElementById('prevGender').textContent = genderSelect.value === 'All' ? 'All Genders' : (genderSelect.value + ' Only');
+
+              const assignedSet = new Set((meta.student_ids || []).map(String));
+              document.querySelectorAll('.student-checkbox').forEach(cb => {
+                cb.checked = assignedSet.has(String(cb.value));
+              });
+              filterStudentsByGenderAndQuery();
+              if (window.lucide) lucide.createIcons();
             }
 
-            deviceSelect.addEventListener('change', updateDevicePreview);
-            updateDevicePreview();
+            deviceSelect.addEventListener('change', loadDeviceMeta);
+            genderSelect.addEventListener('change', () => {
+              document.getElementById('prevGender').textContent = genderSelect.value === 'All' ? 'All Genders' : (genderSelect.value + ' Only');
+              filterStudentsByGenderAndQuery();
+            });
+            filterInput.addEventListener('input', filterStudentsByGenderAndQuery);
+            document.querySelectorAll('.student-checkbox').forEach(cb => cb.addEventListener('change', updateCountHint));
+
+            document.getElementById('btnSelectAllVisible').addEventListener('click', () => {
+              document.querySelectorAll('.student-check-row').forEach(row => {
+                if (row.style.display !== 'none') {
+                  const cb = row.querySelector('.student-checkbox');
+                  if (cb) cb.checked = true;
+                }
+              });
+              updateCountHint();
+            });
+            document.getElementById('btnClearStudents').addEventListener('click', () => {
+              document.querySelectorAll('.student-checkbox').forEach(cb => { cb.checked = false; });
+              updateCountHint();
+            });
+
+            loadDeviceMeta();
           });
         </script>
     
