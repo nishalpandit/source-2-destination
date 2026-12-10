@@ -663,6 +663,26 @@ class StudentRecharge(models.Model):
         return f"{self.recharge_id} · {self.student.name} · {self.plan_name_cache} (₹{self.amount})"
 
 
+class FranchiseRechargeRequest(models.Model):
+    """A franchise request for a school student's administrator-approved credit."""
+
+    request_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    franchise = models.ForeignKey(Franchise, on_delete=models.PROTECT)
+    school = models.ForeignKey(School, on_delete=models.PROTECT)
+    student = models.ForeignKey(Student, on_delete=models.PROTECT)
+    plan = models.ForeignKey(RechargePlan, on_delete=models.PROTECT)
+    quoted_amount = models.DecimalField(max_digits=10, decimal_places=2)
+    status = models.CharField(
+        max_length=12, default='Pending', db_index=True,
+        choices=[('Pending', 'Pending'), ('Approved', 'Approved'), ('Rejected', 'Rejected')],
+    )
+    requested_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='requested_recharges')
+    decided_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='decided_recharges')
+    created_at = models.DateTimeField(auto_now_add=True)
+    decided_at = models.DateTimeField(null=True)
+    recharge = models.OneToOneField(StudentRecharge, on_delete=models.PROTECT, null=True, blank=True)
+
+
 class ValidityExtensionLog(models.Model):
     """
     Audit log of administrative bulk validity extensions.
@@ -1111,6 +1131,10 @@ class PlatformSetting(models.Model):
     sms_api_key = models.CharField(max_length=128, blank=True, default="")
     sms_sender_id = models.CharField(max_length=32, default="S2DEDU")
     low_balance_threshold_minutes = models.PositiveIntegerField(default=15)
+    validity_notice_subject = models.CharField(max_length=160, default="Student calling validity expires soon")
+    validity_notice_body = models.TextField(
+        default="Please review the student's calling plan before its validity expires."
+    )
     parent_sms_alert_enabled = models.BooleanField(default=True)
     curfew_lockdown_enabled = models.BooleanField(default=True)
     updated_at = models.DateTimeField(auto_now=True)
