@@ -239,6 +239,10 @@
     };
     const T = window.S2DTables.EnterpriseTable;
     const href = window.S2DNavigation.resolveHref;
+    const franchisePortal = document.body.dataset.role === 'franchise';
+    const escapeHtml = window.S2DNotify.escapeHtml;
+    const receiptPath = franchisePortal ? 'franchise/transactions/details.html' : 'super-admin/payments/details.html';
+    const receiptHref = (id) => `${href(receiptPath)}?id=${encodeURIComponent(id)}`;
 
     const specs = {
       /* --- SUPER ADMIN TABLES --- */
@@ -454,15 +458,16 @@
           { key: 'status', label: 'Status', render: (r) => badge(r.status) }
         ],
         rowActions: (r) => [
-          { label: 'Edit Subscription', icon: 'pencil', href: `${href('super-admin/subscriptions/create.html')}?id=${r.id}` },
+          { label: 'Edit Subscription', icon: 'pencil', href: `${href('super-admin/subscriptions/create.html')}?id=${encodeURIComponent(r.id)}` },
           {
             label: 'Renew Contract (+1 Yr)', icon: 'refresh-cw',
             onClick: async (row, refresh) => {
               const ok = await window.S2DModal.confirm({
                 title: 'Renew Annual Campus Subscription?',
                 recordLabel: `${row.school} · ${row.planName}`,
-                message: 'Extends the institutional contract term by 1 year and ensures uninterrupted student calling privileges in the database.',
+                message: 'Extend the current term by one year. For expired contracts, the renewed term starts today.',
                 confirmLabel: 'Renew Contract (+1 Yr)',
+                serverAction: true,
                 variant: 'primary'
               });
               if (ok) {
@@ -475,24 +480,22 @@
                       'X-Requested-With': 'XMLHttpRequest'
                     },
                     body: JSON.stringify({
-                      school_code: row.schoolId || row.id || row.school,
+                      subscription_id: row.id,
                       years: 1
                     })
                   });
                   const json = await res.json();
-                  if (json.status === 'success') {
+                  if (res.ok && json.status === 'success') {
                     row.status = 'Active';
                     row.expiryDate = json.expiry_date;
                     refresh();
                     window.S2DNotify.show({ title: 'Subscription Renewed', description: `${row.school} contract successfully renewed through ${json.expiry_date} in database.`, type: 'success' });
                     return;
                   }
+                  window.S2DNotify.show({ title: 'Renewal Failed', description: json.message || 'The subscription could not be renewed.', type: 'danger' });
                 } catch (err) {
-                  console.warn('Subscription renewal error:', err);
+                  window.S2DNotify.show({ title: 'Renewal Failed', description: 'The renewal request could not be completed.', type: 'danger' });
                 }
-                row.status = 'Active';
-                refresh();
-                window.S2DNotify.show({ title: 'Subscription Renewed', description: `${row.school} contract renewed.`, type: 'success' });
               }
             }
           }
@@ -509,16 +512,16 @@
         dateFilterKey: 'date',
         exportFilename: 'financial-transactions.csv',
         columns: [
-          { key: 'id', label: 'Transaction', render: (r) => `<a href="${href('super-admin/payments/details.html')}?id=${r.id}" class="cell-primary mono-code">${r.id}</a><span class="cell-sub mono-code">${r.date}</span>` },
-          { key: 'entity', label: 'Institution & Partner', render: (r) => `${r.entity}<span class="cell-sub">${r.franchise}</span>` },
+          { key: 'id', label: 'Transaction', render: (r) => `<a href="${receiptHref(r.id)}" class="cell-primary mono-code">${escapeHtml(r.id)}</a><span class="cell-sub mono-code">${escapeHtml(r.date)}</span>` },
+          { key: 'entity', label: 'Institution & Partner', render: (r) => `${escapeHtml(r.entity)}<span class="cell-sub">${escapeHtml(r.franchise)}</span>` },
           { key: 'category', label: 'Category' },
-          { key: 'method', label: 'Method / Ref', render: (r) => `${r.method}<span class="cell-sub mono-code">${r.reference}</span>` },
+          { key: 'method', label: 'Method / Ref', render: (r) => `${escapeHtml(r.method)}<span class="cell-sub mono-code">${escapeHtml(r.reference)}</span>` },
           { key: 'amount', label: 'Amount', render: (r) => `<strong class="mono-code">${fmtMoney(r.amount)}</strong>` },
           { key: 'status', label: 'Status', render: (r) => badge(r.status) }
         ],
         rowActions: (r) => [
           { label: 'Quick Inspect', icon: 'panel-right', onClick: (row) => openTransactionInspector(row) },
-          { label: 'Full Receipt Page', icon: 'receipt', href: `${href('super-admin/payments/details.html')}?id=${r.id}` }
+          { label: 'Full Receipt Page', icon: 'receipt', href: receiptHref(r.id) }
         ]
       }),
 
@@ -702,7 +705,7 @@
           searchPlaceholder: 'Search class grade or faculty supervisor...',
           exportFilename: 'school-classes.csv',
           columns: [
-            { key: 'className', label: 'Class Grade', render: (r) => `<span class="cell-primary">${r.className}</span><span class="cell-sub mono-code">${r.id}</span>` },
+            { key: 'className', label: 'Class Grade', render: (r) => `<span class="cell-primary">${escapeHtml(r.className)}</span><span class="cell-sub mono-code">${escapeHtml(r.id)}</span>` },
             { key: 'supervisor', label: 'Grade Coordinator' },
             { key: 'sectionsCount', label: 'Sections' },
             { key: 'studentsCount', label: 'Enrolled / Active', render: (r) => `<strong>${r.activeAccounts ?? 0}</strong> / ${r.studentsCount ?? 0} students` },
@@ -710,7 +713,9 @@
             { key: 'scheduleGroup', label: 'Schedule Policy' },
             { key: 'status', label: 'Status', render: (r) => badge(r.status) }
           ],
-          rowActions: (r) => [
+          rowActions: (r) => franchisePortal
+            ? [{ label: 'View Sections', icon: 'layout-list', href: `${href('franchise/classes/sections.html')}?class=${encodeURIComponent(r.classId)}` }]
+            : [
             { label: 'View Sections', icon: 'layout-list', href: `${href('school-admin/classes/sections.html')}?class=${encodeURIComponent(r.className || r.id)}` },
             {
               label: 'Edit Class', icon: 'pencil',

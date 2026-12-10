@@ -31,7 +31,7 @@
         <div class="s2d-modal-body">
           <div class="mono-code mb-2" id="s2d-confirm-record" style="display:inline-block;padding:3px 8px;background:#F1F5F9;border-radius:5px;color:#0F172A;font-weight:600;"></div>
           <p id="s2d-confirm-message" class="text-secondary-s2d mb-3" style="font-size:0.84rem;line-height:1.55;"></p>
-          <div class="s2d-callout amber" style="padding:10px 12px;font-size:0.76rem;">
+          <div class="s2d-callout amber" data-demo-confirm style="padding:10px 12px;font-size:0.76rem;">
             <i data-lucide="shield-alert" style="width:16px;height:16px;margin-top:1px;"></i>
             <span><strong>Demo Simulation:</strong> This state change applies to in-memory demonstration records and will reset on page refresh until connected to the Django REST API.</span>
           </div>
@@ -56,6 +56,7 @@
     const acceptBtn = backdrop.querySelector('#s2d-confirm-accept');
     const iconWrap = backdrop.querySelector('#s2d-confirm-icon-wrap');
 
+    backdrop.querySelector('[data-demo-confirm]').hidden = Boolean(opts.serverAction);
     titleEl.textContent = opts.title || 'Confirm Status Change';
     recordEl.textContent = opts.recordLabel || 'Selected Record';
     recordEl.style.display = opts.recordLabel ? 'inline-block' : 'none';
