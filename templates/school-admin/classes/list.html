@@ -46,7 +46,7 @@
               <h3 class="s2d-card-title">Create New Academic Class</h3>
               <button type="button" class="btn-s2d btn-s2d-ghost btn-icon-s2d" data-modal-close><i data-lucide="x"></i></button>
             </div>
-            <form method="POST" action="list.html" data-s2d-form data-success-title="Academic Class Created" data-success-desc="Grade added to campus academic hierarchy.">
+            <form method="POST" action="list.html" data-s2d-form data-server-submit>
               {% csrf_token %}
               <div class="s2d-modal-body">
                 <div class="s2d-field">
@@ -85,7 +85,7 @@
               <h3 class="s2d-card-title">Edit Academic Class</h3>
               <button type="button" class="btn-s2d btn-s2d-ghost btn-icon-s2d" data-modal-close><i data-lucide="x"></i></button>
             </div>
-            <form method="POST" action="list.html" data-s2d-form data-success-title="Academic Class Updated" data-success-desc="Class profile successfully modified.">
+            <form method="POST" action="list.html" data-s2d-form data-server-submit>
               {% csrf_token %}
               <input type="hidden" name="action" value="edit">
               <input type="hidden" id="edit_class_code" name="class_code">

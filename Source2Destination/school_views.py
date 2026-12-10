@@ -4,7 +4,7 @@ import csv
 import json
 from datetime import date, timedelta
 from django.shortcuts import render, redirect
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.http import Http404, HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.template.loader import get_template
 from django.template import TemplateDoesNotExist
@@ -29,6 +29,7 @@ from .device_access import revoke_device_credentials
 from .student_import import student_import_page
 from .validity_actions import extend_student_validity
 from .student_codes import CallingCodeUnavailable, create_student_with_code, rotate_student_code
+from .input_validation import invalid_form, read_date, read_decimal, read_integer
 
 
 def get_current_school(request):
@@ -275,6 +276,7 @@ def _clamp_student_daily_limit(school, class_name, requested_limit):
     return max(1, min(val, max_allowed)), max_allowed
 
 
+@transaction.atomic
 def student_add(request):
     """School Admin: Enroll new student on campus."""
     school = get_current_school(request)
@@ -286,11 +288,16 @@ def student_add(request):
 
         from uuid import uuid4
         code = "STU-" + uuid4().hex[:12].upper()
-        validity_expiry = request.POST.get('validity_expiry') or request.POST.get('validityExpiry')
-        if not validity_expiry:
-            validity_expiry = timezone.now().date() + timedelta(days=365)
+        try:
+            validity_expiry = read_date(
+                request.POST.get('validity_expiry') or request.POST.get('validityExpiry'), 'Validity expiry',
+            ) or (timezone.localdate() + timedelta(days=365))
+            dob = read_date(request.POST.get('date_of_birth') or request.POST.get('dob'), 'Date of birth')
+            remaining_minutes = read_integer(request.POST.get('remainingMinutes') or 120, 'Remaining minutes')
+            wallet_balance = read_decimal(request.POST.get('wallet_balance') or 0, 'Wallet balance', max_digits=8)
+        except ValidationError as exc:
+            return invalid_form(exc)
 
-        dob = request.POST.get('date_of_birth') or request.POST.get('dob')
         pin = (request.POST.get('pin') or '1234').strip()
 
         class_name = request.POST.get('className') or request.POST.get('class_name', 'Grade 10')
@@ -302,7 +309,7 @@ def student_add(request):
                 code=code,
                 name=name,
                 gender=request.POST.get('gender', 'Male'),
-                date_of_birth=dob if dob else None,
+                date_of_birth=dob,
                 school=school,
                 class_name=class_name,
                 section=request.POST.get('section', 'Section A'),
@@ -312,9 +319,9 @@ def student_add(request):
                 guardian_relation=request.POST.get('guardianRelation') or request.POST.get('guardian_relation', 'Father'),
                 primary_phone=request.POST.get('primaryPhone') or request.POST.get('primary_phone', ''),
                 secondary_phone=request.POST.get('secondaryPhone') or request.POST.get('secondary_phone', ''),
-                remaining_minutes=int(request.POST.get('remainingMinutes') or 120),
+                remaining_minutes=remaining_minutes,
                 daily_limit_min=clamped_daily,
-                wallet_balance=float(request.POST.get('wallet_balance') or 0),
+                wallet_balance=wallet_balance,
                 validity_expiry=validity_expiry,
                 pin=pin,
                 status=request.POST.get('status', 'Active')
@@ -501,24 +508,28 @@ def student_export_csv(request):
     return response
 
 
+@transaction.atomic
 def student_edit(request):
     """School Admin: Edit student calling profile and guardian whitelist."""
     school = get_current_school(request)
     stu = scoped_record(Student.objects.filter(school=school).select_related('school'), request.GET.get('id'))
 
     if request.method == "POST" and stu:
+        try:
+            dob = read_date(request.POST.get('date_of_birth') or request.POST.get('dob'), 'Date of birth')
+            expiry = read_date(request.POST.get('validityExpiry') or request.POST.get('validity_expiry'), 'Validity expiry')
+            if request.POST.get('wallet_balance'):
+                stu.wallet_balance = read_decimal(request.POST['wallet_balance'], 'Wallet balance', max_digits=8)
+            if 'remainingMinutes' in request.POST:
+                stu.remaining_minutes = read_integer(request.POST['remainingMinutes'], 'Remaining minutes')
+        except ValidationError as exc:
+            return invalid_form(exc)
         stu.name = request.POST.get('name', stu.name).strip()
         stu.gender = request.POST.get('gender', stu.gender)
-        dob = request.POST.get('date_of_birth') or request.POST.get('dob')
         if dob:
             stu.date_of_birth = dob
         if request.POST.get('pin'):
             stu.pin = request.POST['pin'].strip()
-        if request.POST.get('wallet_balance'):
-            try:
-                stu.wallet_balance = float(request.POST['wallet_balance'])
-            except ValueError:
-                pass
         stu.class_name = (request.POST.get('className') or request.POST.get('class_name', stu.class_name)).strip()
         stu.section = (request.POST.get('section', stu.section)).strip()
         stu.roll_number = (request.POST.get('roll_number') or request.POST.get('rollNumber', stu.roll_number)).strip()
@@ -528,12 +539,9 @@ def student_edit(request):
         if request.POST.get('secondaryPhone') or request.POST.get('secondary_phone'):
             stu.secondary_phone = (request.POST.get('secondaryPhone') or request.POST.get('secondary_phone')).strip()
 
-        expiry_val = request.POST.get('validityExpiry') or request.POST.get('validity_expiry')
-        if expiry_val:
-            stu.validity_expiry = expiry_val
+        if expiry:
+            stu.validity_expiry = expiry
 
-        if 'remainingMinutes' in request.POST:
-            stu.remaining_minutes = int(request.POST['remainingMinutes'])
         if 'dailyLimitMin' in request.POST:
             clamped_daily, _ = _clamp_student_daily_limit(stu.school, stu.class_name, request.POST['dailyLimitMin'])
             stu.daily_limit_min = clamped_daily
@@ -594,6 +602,11 @@ def classes_list(request):
 
     if request.method == "POST":
         action = request.POST.get('action')
+        daily_input = request.POST.get('defaultDailyMinutes') or request.POST.get('default_daily_minutes')
+        try:
+            daily_min = read_integer(daily_input, 'Default daily minutes', 5, 60) if daily_input else None
+        except ValidationError as exc:
+            return invalid_form(exc)
         if action == 'edit':
             cls_code = request.POST.get('class_code') or request.POST.get('code')
             c = AcademicClass.objects.filter(Q(code=cls_code) | Q(name=request.POST.get('original_name')), school=school).first()
@@ -602,8 +615,8 @@ def classes_list(request):
                     c.name = (request.POST.get('className') or request.POST.get('name')).strip()
                 if request.POST.get('supervisor'):
                     c.supervisor = request.POST.get('supervisor').strip()
-                if request.POST.get('defaultDailyMinutes') or request.POST.get('default_daily_minutes'):
-                    c.default_daily_minutes = int(request.POST.get('defaultDailyMinutes') or request.POST.get('default_daily_minutes'))
+                if daily_min is not None:
+                    c.default_daily_minutes = daily_min
                 if request.POST.get('schedule_group'):
                     c.schedule_group = request.POST.get('schedule_group')
                 if request.POST.get('status'):
@@ -621,7 +634,6 @@ def classes_list(request):
         name = (request.POST.get('className') or request.POST.get('name') or '').strip()
         if name:
             supervisor = request.POST.get('supervisor', '').strip()
-            daily_min = int(request.POST.get('defaultDailyMinutes') or request.POST.get('default_daily_minutes') or 15)
             digits = ''.join(c for c in name if c.isdigit())
             code = f"CLS-{digits}" if digits else f"CLS-{AcademicClass.objects.filter(school=school).count() + 1:02d}"
 
@@ -631,7 +643,7 @@ def classes_list(request):
                 defaults={
                     "code": code,
                     "supervisor": supervisor,
-                    "default_daily_minutes": daily_min,
+                    "default_daily_minutes": daily_min or 15,
                     "schedule_group": request.POST.get('schedule_group', 'Standard Hostel Window'),
                     "status": "Active"
                 }
@@ -1390,36 +1402,13 @@ def validity_overview(request):
     """
     school = get_current_school(request)
 
-    # manual validity extension
-    if request.method == "POST":
-        action = request.POST.get('action')
-        if action == 'extend_validity':
-            student_id = request.POST.get('student_id')
-            days = int(request.POST.get('days_to_extend', 30))
-            reason = request.POST.get('reason', 'Campus administrative validity extension')
-
-            student = Student.objects.filter(
-                Q(code=student_id) | Q(calling_code=student_id) | Q(id=student_id if str(student_id).isdigit() else 0),
-                school=school
-            ).first()
-
-            if student:
-                today = timezone.localdate()
-                current_expiry = student.validity_expiry if (student.validity_expiry and student.validity_expiry >= today) else today
-                student.validity_expiry = current_expiry + timedelta(days=days)
-                if student.status == 'Suspended':
-                    student.status = 'Active'
-                if student.code_status == 'Suspended':
-                    student.code_status = 'Active'
-                student.save(update_fields=['validity_expiry', 'status', 'code_status'])
-
-                ValidityExtensionLog.objects.create(
-                    school=school,
-                    target_type=f"Student {student.code}",
-                    days_extended=days,
-                    reason=reason
-                )
-            return redirect('/school-admin/validity/index.html')
+    if request.method == 'POST':
+        if request.POST.get('action') != 'extend_validity' and 'validity_expiry' not in request.POST:
+            return HttpResponseBadRequest('Select a validity extension action.')
+        result = extend_student_validity(request, Student.objects.filter(school=school), default_days=30)
+        if result.status_code != 200:
+            return result
+        return redirect('/school-admin/validity/index.html')
 
     students_qs = Student.objects.filter(school=school).order_by('-id')
 
@@ -1629,7 +1618,10 @@ def hostel_warden_add(request):
         email = request.POST.get('email', '').strip()
         hostel_block = request.POST.get('hostel_block', 'North Hall').strip()
         shift = request.POST.get('shift_timings', '16:00 – 00:00').strip()
-        booths = int(request.POST.get('booths_monitored', 4))
+        try:
+            booths = read_integer(request.POST.get('booths_monitored', 4), 'Booths monitored')
+        except ValidationError as exc:
+            return invalid_form(exc)
         status = request.POST.get('status', 'On Duty')
 
         code = f"WRD-{HostelWarden.objects.filter(school=school).count() + 101}"
@@ -1661,9 +1653,9 @@ def hostel_warden_edit(request):
         warden.shift_timings = request.POST.get('shift_timings', warden.shift_timings).strip()
         if request.POST.get('booths_monitored'):
             try:
-                warden.booths_monitored = int(request.POST['booths_monitored'])
-            except ValueError:
-                pass
+                warden.booths_monitored = read_integer(request.POST['booths_monitored'], 'Booths monitored')
+            except ValidationError as exc:
+                return invalid_form(exc)
         warden.status = request.POST.get('status', warden.status)
         warden.save()
         return redirect('/school-admin/hostel-wardens/list.html')

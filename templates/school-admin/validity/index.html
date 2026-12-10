@@ -45,8 +45,9 @@
               <h3 class="s2d-card-title">Extend Student Validity</h3>
               <button type="button" class="btn-s2d btn-s2d-ghost btn-icon-s2d" data-modal-close><i data-lucide="x"></i></button>
             </div>
-            <form method="POST" action="index.html" data-s2d-form data-success-title="Validity Extended" data-success-desc="Student account validity renewed.">
+            <form method="POST" action="index.html" data-s2d-form data-server-submit>
               {% csrf_token %}
+              <input type="hidden" name="action" value="extend_validity">
               <div class="s2d-modal-body">
                 <div class="s2d-field">
                   <label class="s2d-label">Student <span class="req-star">*</span></label>
