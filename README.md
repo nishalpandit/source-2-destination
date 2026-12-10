@@ -1,6 +1,6 @@
 # Source 2 Destination — School & Hostel Student Calling Management System
 
-Enterprise-grade, multi-page HTML5 frontend for **Source 2 Destination**, a centralized governance platform enabling residential schools, hostels, and regional franchises to manage policy-restricted student-to-parent/guardian voice calling.
+Enterprise-grade, multi-page HTML5 frontend for **Source 2 Destination**, a centralized management platform enabling residential schools, hostels, and regional franchises to manage policy-restricted student-to-parent/guardian voice calling.
 
 ---
 
@@ -28,8 +28,8 @@ Enterprise-grade, multi-page HTML5 frontend for **Source 2 Destination**, a cent
 ```text
 school-calling-system/
 ├── index.html                      # Platform Hub & Role Environment Launcher
-├── auth/                           # Authentication Suite (login, forgot-password, reset-password)
-├── super-admin/                    # Portal 1: Global Governance (30 HTML pages)
+├── auth/                           # Authentication Suite (login redirect)
+├── super-admin/                    # Portal 1: Super Admin Panel (30 HTML pages)
 │   ├── dashboard.html
 │   ├── schools/                    # list, add, edit, details (7 tabs)
 │   ├── school-admins/              # list, add, edit, details
@@ -81,7 +81,7 @@ school-calling-system/
     ├── js/                         # 11 modular ES6+ scripts (including api-config.js)
     ├── vendor/                     # Local copies of Bootstrap 5.3, Tailwind, Lucide, ApexCharts, GSAP
     ├── images/                     # Brand SVG mark
-    └── icons/                      # Favicon SVG
+    └── icons/                      # Favicon SVG 
 ```
 
 ---

@@ -1,5 +1,6 @@
-from datetime import timedelta
+from datetime import date, timedelta
 from io import BytesIO
+import uuid
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -8,8 +9,9 @@ from django.utils import timezone
 from openpyxl import Workbook
 
 from .models import (
-    CallRecord, CampusSubscription, FinancialTransaction, Franchise, Guardian, HostelWarden, KioskDevice,
-    School, SchoolAdminProfile, Student,
+    AcademicClass, CallRecord, CampusSubscription, ClassSection, FinancialTransaction, Franchise,
+    FranchiseRechargeRequest, Guardian, HostelWarden, KioskDevice, RechargePlan, School, SchoolAdminProfile,
+    Student, StudentRecharge, ValidityExtensionLog,
 )
 
 
@@ -127,6 +129,174 @@ class ReleaseAccessTests(TestCase):
         self.assertTrue(CampusSubscription.objects.filter(school=self.school).exists())
         self.assertFalse(FinancialTransaction.objects.filter(school=self.school).exists())
 
+    def test_bulk_extension_requires_one_school_and_preserves_suspension(self):
+        self.student.code_status = 'Suspended'
+        self.student.save(update_fields=['code_status'])
+        own_expiry, foreign_expiry = self.student.validity_expiry, self.foreign.validity_expiry
+        self.client.force_login(self.hq)
+        route = '/super-admin/validity/overview.html'
+        for payload, status in (
+            ({'days': '10'}, 404),
+            ({'school': 'UNKNOWN', 'days': '10'}, 404),
+            ({'school': self.school.code, 'days': 'bad'}, 400),
+        ):
+            with self.subTest(payload=payload):
+                self.assertEqual(self.client.post(route, payload).status_code, status)
+        self.student.refresh_from_db()
+        self.assertEqual(self.student.validity_expiry, own_expiry)
+        self.assertFalse(ValidityExtensionLog.objects.exists())
+
+        self.assertEqual(self.client.post(route, {'school': self.school.code, 'days': '10'}).status_code, 302)
+        self.student.refresh_from_db()
+        self.foreign.refresh_from_db()
+        self.assertEqual(self.student.validity_expiry, own_expiry + timedelta(days=10))
+        self.assertEqual(self.student.code_status, 'Suspended')
+        self.assertEqual(self.foreign.validity_expiry, foreign_expiry)
+        self.assertEqual(ValidityExtensionLog.objects.get().school, self.school)
+
+    def test_school_quick_extend_saves_the_selected_date(self):
+        self.client.force_login(self.school_admin)
+        expiry = self.student.validity_expiry + timedelta(days=15)
+        route = '/school-admin/validity/index.html'
+        data = {'action': 'extend_validity', 'student_id': self.student.code, 'validity_expiry': expiry.isoformat()}
+        self.assertEqual(self.client.post(route, {**data, 'validity_expiry': '2026-02-31'}).status_code, 400)
+        self.assertFalse(ValidityExtensionLog.objects.exists())
+        self.assertEqual(self.client.post(route, data).status_code, 302)
+        self.student.refresh_from_db()
+        self.assertEqual(self.student.validity_expiry, expiry)
+        self.assertEqual(ValidityExtensionLog.objects.get().days_extended, 15)
+
+    def test_franchise_creation_rejects_bad_commission_before_creating_a_user(self):
+        self.client.force_login(self.hq)
+        route = '/super-admin/franchises/add.html'
+        data = {'code': 'F3', 'name': 'New franchise', 'username': 'pending-franchise', 'commission_rate': 'abc'}
+        self.assertEqual(self.client.post(route, data).status_code, 400)
+        self.assertFalse(get_user_model().objects.filter(username=data['username']).exists())
+        self.assertFalse(Franchise.objects.filter(code=data['code']).exists())
+        self.assertEqual(self.client.post(route, {**data, 'commission_rate': '12.50'}).status_code, 302)
+        self.assertEqual(Franchise.objects.get(code=data['code']).user.username, data['username'])
+
+    def test_subscription_edit_and_renew_target_the_selected_contract(self):
+        self.client.force_login(self.hq)
+        route = '/super-admin/subscriptions/create.html'
+        data = {'school': self.school.code, 'planName': 'Campus Growth Annual', 'expiryDate': '2026-02-31'}
+        response = self.client.post(route, data)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('expiryDate', response.context['form'].errors)
+        self.assertFalse(CampusSubscription.objects.exists())
+
+        base = date(timezone.localdate().year + 2, 3, 1)
+        self.assertEqual(self.client.post(route, {**data, 'expiryDate': base.isoformat()}).status_code, 302)
+        subscription = CampusSubscription.objects.get()
+        edit_url = f'{route}?id={subscription.subscription_id}'
+        self.assertContains(self.client.get(edit_url), 'Edit School Subscription')
+        self.assertEqual(self.client.post(edit_url, {
+            **data, 'expiryDate': base.isoformat(), 'studentSeats': 90,
+        }).status_code, 302)
+        subscription.refresh_from_db()
+        self.assertEqual(subscription.student_seats, 90)
+        other_contract = CampusSubscription.objects.create(
+            school=self.school, subscription_id='OTHER-CONTRACT', expiry_date=base,
+        )
+        renewal = '/super-admin/subscriptions/renew/'
+        self.assertEqual(self.client.post(renewal, {'subscription_id': subscription.subscription_id, 'years': 'abc'}).status_code, 400)
+        response = self.client.post(renewal, {'subscription_id': subscription.subscription_id, 'years': 1})
+        self.assertEqual(response.status_code, 200)
+        subscription.refresh_from_db()
+        other_contract.refresh_from_db()
+        self.assertEqual(subscription.expiry_date, base.replace(year=base.year + 1))
+        self.assertEqual(other_contract.expiry_date, base)
+        self.assertEqual(CampusSubscription.objects.count(), 2)
+
+    def test_receipts_and_franchise_sections_use_the_requested_scoped_record(self):
+        self.client.force_login(self.hq)
+        txn = FinancialTransaction.objects.create(transaction_id='TX-OWN', school=self.school, amount=0)
+        self.assertContains(self.client.get(f'/super-admin/payments/details.html?id={txn.transaction_id}'), '₹0.00')
+        self.assertEqual(self.client.get('/super-admin/payments/details.html?id=MISSING').status_code, 404)
+
+        recharges = '/franchise/transactions/details.html'
+        sections = '/franchise/classes/sections.html'
+        own_class = AcademicClass.objects.create(school=self.school, code='CLS-1', name='Grade One')
+        ClassSection.objects.create(school=self.school, academic_class=own_class, code='SEC-1', name='Fixture Section')
+        foreign_class = AcademicClass.objects.create(school=self.other, code=own_class.code, name=own_class.name)
+        for student in (self.student, self.foreign):
+            StudentRecharge.objects.create(
+                recharge_id=student.code, student=student, school=student.school, plan_name_cache='Calling balance',
+                status='Pending', amount=25,
+            )
+        self.client.force_login(self.partner)
+        self.assertContains(self.client.get(recharges, {'id': self.student.code}), 'Pending')
+        self.assertContains(self.client.get(sections, {'class': own_class.pk}), 'Fixture Section')
+        self.assertEqual(self.client.get(recharges, {'id': self.foreign.code}).status_code, 404)
+        self.assertEqual(self.client.get(sections, {'class': foreign_class.pk}).status_code, 404)
+        self.assertEqual(self.client.get('/franchise/dashboard.html').status_code, 200)
+
+    def test_student_sync_reports_invalid_rows_without_blocking_other_students(self):
+        self.client.force_login(self.school_admin)
+        response = self.client.post(f'/api/school/{self.school.code}/students/sync/', {
+            'students': [
+                1,
+                {'code': 'INVALID', 'name': 'Invalid student', 'remaining_minutes': -1},
+                {'code': 'VALID', 'name': 'Valid student', 'remaining_minutes': 0},
+            ],
+        }, content_type='application/json')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['created'], 1)
+        self.assertEqual(len(response.json()['errors']), 2)
+        self.assertFalse(Student.objects.filter(code='INVALID').exists())
+        self.assertEqual(Student.objects.get(code='VALID').remaining_minutes, 0)
+
+    def test_franchise_student_report_screen_and_export_share_filtered_totals(self):
+        when = timezone.now() - timedelta(days=3)
+        for student, call_id, duration in ((self.student, 'OWN-SUM', 91), (self.foreign, 'OTHER-SUM', 180)):
+            CallRecord.objects.create(
+                school=student.school, student=student, call_id=call_id, destination_number=student.primary_phone,
+                start_time=when, duration_seconds=duration,
+            )
+        self.client.force_login(self.partner)
+        query = {'school': self.school.pk, 'from_date': timezone.localdate(when).isoformat()}
+        page = self.client.get('/franchise/reports/students.html', query)
+        self.assertContains(page, self.student.name)
+        self.assertNotContains(page, self.foreign.name)
+        self.assertEqual(list(page.context['report_page'])[0].connected_seconds, 91)
+        export = self.client.get('/franchise/reports/students.csv', query)
+        self.assertContains(export, ',1,91')
+        self.assertNotContains(export, self.foreign.name)
+        self.assertEqual(self.client.get('/franchise/reports/students.csv', {'school': self.other.pk}).status_code, 400)
+
+    def test_notification_template_persists_without_fabricated_dispatch_history(self):
+        self.client.force_login(self.hq)
+        route = '/super-admin/settings/notifications.html'
+        response = self.client.post(route, {
+            'subject': 'Campus calling expiry', 'body': 'Contact the school about renewal.',
+        }, follow=True)
+        self.assertContains(response, 'Campus calling expiry')
+        self.assertContains(response, 'Contact the school about renewal.')
+        self.assertNotContains(response, 'Recharge Receipt')
+
+    def test_franchise_credit_request_credits_once_after_approval(self):
+        plan = RechargePlan.objects.create(
+            code='FRANCHISE-CREDIT', name='Talk credit', school=self.school, plan_type='pay_per_minute', price=100,
+        )
+        path = '/franchise/recharges/'
+        self.client.force_login(self.partner)
+        request_id = uuid.uuid4()
+        submission = {'request_id': str(request_id), 'student_id': self.student.code, 'plan_code': plan.code}
+        for _ in range(2):
+            self.assertEqual(self.client.post(path, submission).status_code, 302)
+        self.assertEqual(FranchiseRechargeRequest.objects.count(), 1)
+        self.assertFalse(StudentRecharge.objects.exists())
+        self.assertEqual(self.client.post(path, {**submission, 'student_id': self.foreign.code}).status_code, 404)
+        self.client.force_login(self.hq)
+        review = {'request_id': str(request_id), 'action': 'approve_franchise_credit'}
+        for _ in range(2):
+            self.assertEqual(self.client.post('/super-admin/recharges/', review).status_code, 302)
+        item = FranchiseRechargeRequest.objects.get(request_id=request_id)
+        self.assertEqual(item.status, 'Approved')
+        self.assertEqual(item.recharge.seconds_added, 6000)
+        self.assertEqual(StudentRecharge.objects.count(), 1)
+        self.assertFalse(FinancialTransaction.objects.exists())
+
     def test_excel_import_previews_scope_and_errors_then_confirms_once(self):
         for portal, user in (('school-admin', self.school_admin), ('franchise', self.partner)):
             with self.subTest(portal=portal):
@@ -161,6 +331,8 @@ class ReleaseAccessTests(TestCase):
     def test_enrollment_and_shared_assignment_work_without_allowing_bare_device_id(self):
         device = KioskDevice.objects.create(device_id='STAGED', school=self.school, name='Staged kiosk', assignment_type='Student')
         second = self.make_student(self.school, 'ST3')
+        second.calling_code = '4321'
+        second.save(update_fields=['calling_code'])
         device.assigned_students.add(self.student, second)
         kiosk = Client()
         payload = {'device_id': device.device_id, 'school_code': self.school.code}
@@ -183,7 +355,11 @@ class ReleaseAccessTests(TestCase):
         from .calling_services import CallingScheduleEngine
         with patch.object(CallingScheduleEngine, 'is_call_allowed', return_value=(True, '', 'allowed')):
             for student in (self.student, second):
-                login = {'device_id':device.device_id, 'student_code':student.calling_code, 'pin':student.pin}
+                login = {
+                    'device_id': device.device_id,
+                    'student_code': int(student.calling_code) if student is second else student.calling_code,
+                    'pin': student.pin,
+                }
                 auth = kiosk.post('/api/student/auth/', login, content_type='application/json', **headers)
                 self.assertEqual(auth.status_code, 200, auth.content)
                 call = {'device_id':device.device_id, 'student_code':student.code, 'dialed_number':student.primary_phone}
