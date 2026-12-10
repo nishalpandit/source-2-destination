@@ -30,8 +30,6 @@
       auth: {
         login: '/api/v1/auth/token/',
         logout: '/api/v1/auth/logout/',
-        passwordForgot: '/api/v1/auth/password/reset/',
-        passwordResetConfirm: '/api/v1/auth/password/reset/confirm/',
         currentUser: '/api/v1/auth/me/'
       },
       superAdmin: {

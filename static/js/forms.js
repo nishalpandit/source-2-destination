@@ -73,28 +73,6 @@
       });
     });
 
-    // Password strength meter on reset-password
-    const strengthInput = document.querySelector('[data-password-strength]');
-    if (strengthInput) {
-      const bar = document.getElementById('pwd-strength-bar');
-      const label = document.getElementById('pwd-strength-label');
-      strengthInput.addEventListener('input', () => {
-        const v = strengthInput.value;
-        let score = 0;
-        if (v.length >= 8) score += 25;
-        if (/[A-Z]/.test(v)) score += 25;
-        if (/[0-9]/.test(v)) score += 25;
-        if (/[^A-Za-z0-9]/.test(v)) score += 25;
-        if (bar) {
-          bar.style.width = `${score}%`;
-          bar.className = 's2d-progress-bar ' + (score < 50 ? 'rose' : score < 75 ? 'amber' : 'emerald');
-        }
-        if (label) {
-          label.textContent = score === 0 ? 'Enter a strong password' : score < 50 ? 'Weak — add uppercase, digits & symbols' : score < 100 ? 'Good — meets baseline policy' : 'Strong enterprise password';
-        }
-      });
-    }
-
     // Standard S2D managed forms
     document.querySelectorAll('form[data-s2d-form]').forEach((form) => {
       let isDirty = false;
@@ -119,13 +97,13 @@
       });
 
       form.addEventListener('submit', (e) => {
-        e.preventDefault();
         let allValid = true;
         form.querySelectorAll('input, select, textarea').forEach((el) => {
           if (!validateField(el)) allValid = false;
         });
 
         if (!allValid) {
+          e.preventDefault();
           window.S2DNotify.show({
             title: 'Validation Check Required',
             description: 'Please review the highlighted fields before submitting.',
@@ -138,6 +116,8 @@
 
         isDirty = false;
         if (unsavedBadge) unsavedBadge.classList.remove('show');
+        if (form.hasAttribute('data-server-submit')) return;
+        e.preventDefault();
 
         const redirectTarget = form.getAttribute('data-redirect');
         const successTitle = form.getAttribute('data-success-title') || 'Record Saved (Demo Simulation)';

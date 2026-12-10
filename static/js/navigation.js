@@ -9,7 +9,7 @@
   const ROLE_NAVIGATION = {
     'super-admin': {
       roleLabel: 'Super Admin',
-      portalTitle: 'Global Governance',
+      portalTitle: 'Super Admin',
       homeRoute: 'super-admin/dashboard.html',
       settingsRoute: 'super-admin/settings/general.html',
       notificationsRoute: 'super-admin/settings/notifications.html',
@@ -94,7 +94,7 @@
           ]
         },
         {
-          label: 'Governance & System',
+          label: 'Settings & Notifications',
           items: [
             {
               id: 'sa-settings', label: 'Settings & Audit', icon: 'settings',
