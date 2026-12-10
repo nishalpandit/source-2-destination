@@ -34,6 +34,45 @@
             <span class="fw-semibold text-heading" style="font-size:0.92rem;">Recharge Requests &amp; Credit Allocations</span>
           </div>
         </div>
+        {% for message in messages %}<div class="alert alert-{% if message.tags == 'error' %}danger{% else %}success{% endif %}" role="status">{{ message }}</div>{% endfor %}
+        <div class="s2d-card mb-4">
+          <div class="s2d-card-header"><h2 class="s2d-card-title">Request Calling Credit</h2></div>
+          <div class="s2d-card-body">
+            {% if request_plans %}
+              <form method="post" class="row g-3 align-items-end">
+                {% csrf_token %}
+                <input type="hidden" name="request_id" value="{{ request_id }}">
+                <div class="s2d-field col-md-4">
+                  <label class="s2d-label" for="request-student">Student Code</label>
+                  <input id="request-student" name="student_id" class="s2d-input" required>
+                </div>
+                <div class="s2d-field col-md-5">
+                  <label class="s2d-label" for="request-plan">Plan</label>
+                  <select id="request-plan" name="plan_code" class="s2d-select" required>
+                    <option value="">Choose a plan</option>
+                    {% for plan in request_plans %}<option value="{{ plan.code }}">{{ plan.name }} · ₹{{ plan.price }}{% if plan.school %} · {{ plan.school.name }}{% endif %}</option>{% endfor %}
+                  </select>
+                </div>
+                <div class="col-md-auto"><button type="submit" class="btn-s2d btn-s2d-primary">Submit Request</button></div>
+              </form>
+            {% else %}
+              <p class="mb-0">No active recharge plans are available for your schools.</p>
+            {% endif %}
+          </div>
+        </div>
+        <div class="s2d-card mb-4">
+          <div class="s2d-card-header"><h2 class="s2d-card-title">Recent Credit Requests</h2></div>
+          <div class="s2d-table-wrap">
+            <table class="s2d-table">
+              <thead><tr><th>Student</th><th>School</th><th>Plan</th><th>Amount</th><th>Status</th></tr></thead>
+              <tbody>
+                {% for item in credit_requests %}
+                  <tr><td>{{ item.student.name }}</td><td>{{ item.school.name }}</td><td>{{ item.plan.name }}</td><td>₹{{ item.quoted_amount }}</td><td>{{ item.status }}</td></tr>
+                {% empty %}<tr><td colspan="5">No requests submitted.</td></tr>{% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
         <div data-s2d-table="sa-recharge-history-table"></div>
     
       </main>

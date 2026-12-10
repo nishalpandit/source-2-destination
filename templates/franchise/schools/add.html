@@ -38,7 +38,7 @@
 
         <div class="s2d-card">
           <div class="s2d-card-body">
-            <form method="POST" action="add.html" data-s2d-form data-warn-unsaved="true" data-redirect="list.html" data-success-title="School Onboarding Submitted" data-success-desc="Campus provisioned under your franchise territory.">
+            <form method="POST" action="add.html" data-s2d-form data-server-submit data-warn-unsaved="true">
               {% csrf_token %}
               
               <!-- SECTION 1: TERRITORY & CAMPUS IDENTITY -->

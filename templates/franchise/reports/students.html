@@ -1,0 +1,75 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Student-wise Reports</title>
+  <link rel="icon" type="image/svg+xml" href="{% static 'icons/favicon.svg' %}">
+  <link rel="stylesheet" href="{% static 'vendor/bootstrap.min.css' %}">
+  <link rel="stylesheet" href="{% static 'css/main.css' %}">
+  <link rel="stylesheet" href="{% static 'css/layout.css' %}">
+  <link rel="stylesheet" href="{% static 'css/components.css' %}">
+  <link rel="stylesheet" href="{% static 'css/forms.css' %}">
+  <link rel="stylesheet" href="{% static 'css/tables.css' %}">
+  <link rel="stylesheet" href="{% static 'css/responsive.css' %}">
+</head>
+<body data-role="franchise" data-root="../../" data-page-title="Student-wise Reports">
+  <div class="app-shell">
+    <aside id="app-sidebar" class="app-sidebar">{% include 'includes/sidebar_franchise.html' %}</aside>
+    <div class="app-main">
+      <header class="app-topbar" id="app-topbar"></header>
+      <main class="app-content">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+          <h1 class="h3 mb-0">Student-wise Reports</h1>
+          <div class="d-flex gap-2">
+            <a class="btn-s2d btn-s2d-secondary" href="{% url 'source2destination:franchise_reports' %}">School Reports</a>
+            {% if not filters.errors %}
+              <a class="btn-s2d btn-s2d-primary" href="{{ export_url }}{% if filter_query %}?{{ filter_query }}{% endif %}">Export CSV</a>
+            {% endif %}
+          </div>
+        </div>
+        <form method="get" class="s2d-card mb-4">
+          <div class="s2d-card-body">
+            {{ filters.non_field_errors }}
+            <div class="row g-3 align-items-end">
+              {% for field in filters %}
+                <div class="s2d-field col-md">
+                  <label class="s2d-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+                  {{ field }}{{ field.errors }}
+                </div>
+              {% endfor %}
+              <div class="col-md-auto"><button class="btn-s2d btn-s2d-primary" type="submit">Apply Filters</button></div>
+            </div>
+          </div>
+        </form>
+        <div class="s2d-card">
+          <div class="s2d-table-wrap">
+            <table class="s2d-table">
+              <thead><tr><th>Student</th><th>School</th><th>Class / Section</th><th>Call Attempts</th><th>Connected Seconds</th></tr></thead>
+              <tbody>
+                {% for row in report_page %}
+                  <tr><td>{{ row.name }} <small>{{ row.code }}</small></td><td>{{ row.school.name }}</td><td>{{ row.class_name }} / {{ row.section }}</td><td>{{ row.call_count }}</td><td>{{ row.connected_seconds }}</td></tr>
+                {% empty %}
+                  <tr><td colspan="5">No students match these filters.</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% if report_page.has_other_pages %}
+            <nav class="d-flex justify-content-center align-items-center gap-3 p-3" aria-label="Report pages">
+              {% if report_page.has_previous %}<a href="?{% if filter_query %}{{ filter_query }}&amp;{% endif %}page={{ report_page.previous_page_number }}">Previous</a>{% endif %}
+              <span>Page {{ report_page.number }} of {{ report_page.paginator.num_pages }}</span>
+              {% if report_page.has_next %}<a href="?{% if filter_query %}{{ filter_query }}&amp;{% endif %}page={{ report_page.next_page_number }}">Next</a>{% endif %}
+            </nav>
+          {% endif %}
+        </div>
+      </main>
+    </div>
+  </div>
+  <script src="{% static 'vendor/lucide.min.js' %}"></script>
+  <script src="{% static 'js/navigation.js' %}"></script>
+  <script src="{% static 'js/sidebar.js' %}"></script>
+  <script src="{% static 'js/app.js' %}"></script>
+</body>
+</html>

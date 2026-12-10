@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="{% static 'css/animations.css' %}">
   <link rel="stylesheet" href="{% static 'css/responsive.css' %}">
 </head>
-<body data-role="franchise" data-root="../../" data-route="franchise/transactions/index.html" data-section="Commercials & Analytics" data-page-title="Transactions">
+<body data-role="franchise" data-root="../../" data-route="franchise/transactions/{% if recharge %}details{% else %}index{% endif %}.html" data-section="Commercials & Analytics" data-page-title="Transactions">
   <div class="app-shell">
     <aside class="app-sidebar" id="app-sidebar">
       {% include 'includes/sidebar_franchise.html' %}
@@ -27,7 +27,30 @@
       <header class="app-topbar" id="app-topbar"></header>
       <main class="app-content">
 
-        <!-- Sleek Action Toolbar -->
+        {% if recharge %}
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3 pb-2 border-bottom border-s2d">
+          <h1 class="s2d-card-title">Student Recharge Receipt</h1>
+          <div class="d-flex flex-wrap gap-2">
+            <a href="{% url 'source2destination:franchise_transactions_html' %}" class="btn-s2d btn-s2d-secondary"><i data-lucide="arrow-left"></i><span>Back to Transactions</span></a>
+            <button type="button" class="btn-s2d btn-s2d-secondary" onclick="window.print()"><i data-lucide="printer"></i><span>Print Receipt</span></button>
+          </div>
+        </div>
+        <div class="s2d-card">
+          <div class="s2d-card-body">
+            <div class="kv-grid">
+              <div><div class="kv-item-label">Recharge ID</div><div class="kv-item-value mono-code">{{ recharge.recharge_id }}</div></div>
+              <div><div class="kv-item-label">School</div><div class="kv-item-value">{{ recharge.school.name }}</div></div>
+              <div><div class="kv-item-label">Student</div><div class="kv-item-value">{{ recharge.student.name }}</div></div>
+              <div><div class="kv-item-label">Plan</div><div class="kv-item-value">{{ recharge.plan_name_cache }}</div></div>
+              <div><div class="kv-item-label">Payment Method</div><div class="kv-item-value">{{ recharge.payment_mode|default:"—" }}</div></div>
+              <div><div class="kv-item-label">Reference</div><div class="kv-item-value mono-code">{{ recharge.voucher_ref|default:recharge.payment_reference|default:"—" }}</div></div>
+              <div><div class="kv-item-label">Amount</div><div class="kv-item-value mono-code">₹{{ recharge.amount|floatformat:2 }}</div></div>
+              <div><div class="kv-item-label">Recorded</div><div class="kv-item-value">{{ recharge.created_at|date:"Y-m-d H:i" }}</div></div>
+              <div><div class="kv-item-label">Status</div><div class="kv-item-value">{{ recharge.status }}</div></div>
+            </div>
+          </div>
+        </div>
+        {% else %}
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3 pb-2 border-bottom border-s2d">
           <div class="d-flex align-items-center gap-2">
             <span class="d-inline-block" style="width:8px;height:8px;border-radius:50%;background:#0d9488;"></span>
@@ -39,6 +62,7 @@
           </div>
         </div>
         <div data-s2d-table="sa-payments-table"></div>
+        {% endif %}
     
       </main>
     </div>
@@ -54,12 +78,12 @@
   <script src="{% static 'js/sidebar.js' %}"></script>
   <script src="{% static 'js/tables.js' %}"></script>
   <script src="{% static 'js/forms.js' %}"></script>
-  <script>
-    window.S2D_DEMO = window.S2D_DEMO || {};
-    if ({{ transactions_json|safe }}) {
-      window.S2D_DEMO.transactions = {{ transactions_json|safe }};
-    }
-  </script>
+  {% if not recharge %}
+    {{ transactions_data|json_script:"franchise-transactions-data" }}
+    <script>
+      window.S2D_DEMO.transactions = JSON.parse(document.getElementById('franchise-transactions-data').textContent);
+    </script>
+  {% endif %}
   <script src="{% static 'js/charts.js' %}"></script>
   <script src="{% static 'js/animations.js' %}"></script>
   <script src="{% static 'js/app.js' %}"></script>

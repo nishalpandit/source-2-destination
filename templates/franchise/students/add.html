@@ -36,7 +36,7 @@
           <div class="d-flex align-items-center gap-2"><a href="list.html" class="btn-s2d btn-s2d-secondary"><i data-lucide="arrow-left"></i><span>Student List</span></a></div>
         </div>
         <div class="s2d-card"><div class="s2d-card-body">
-          <form method="POST" action="add.html" data-s2d-form data-warn-unsaved="true" data-redirect="list.html" data-success-title="Student Enrolled" data-success-desc="Student enrolled into territory campus.">
+          <form method="POST" action="add.html" data-s2d-form data-server-submit data-warn-unsaved="true">
             {% csrf_token %}
             <div class="row g-3">
               <div class="col-md-6 s2d-field">

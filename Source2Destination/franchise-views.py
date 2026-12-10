@@ -8,20 +8,24 @@ import io
 import csv
 import json
 import uuid
-from datetime import datetime, date, timedelta
-from django.shortcuts import render, redirect
-from django.core.exceptions import PermissionDenied
+from datetime import date, timedelta
+from django import forms
+from django.contrib import messages
+from django.core.paginator import Paginator
+from django.shortcuts import get_object_or_404, render, redirect
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.http import Http404, HttpResponseBadRequest, HttpResponse, JsonResponse
 from django.template.loader import get_template
 from django.template import TemplateDoesNotExist
 from django.db.models import Sum, Count, Q
+from django.urls import reverse
 from django.utils import timezone
 from django.contrib.auth.models import User
 from .models import (
     School, Franchise, Student, AcademicClass, ClassSection,
     GlobalDurationRule, CampusDurationRule, CallingScheduleRule,
-    RechargePlan, StudentRecharge, CallRecord, Guardian, SchoolAdminProfile
+    RechargePlan, StudentRecharge, CallRecord, Guardian, SchoolAdminProfile, FranchiseRechargeRequest
 )
 from .calling_services import (
     get_global_duration_rule, ValidityService, RechargeService
@@ -32,6 +36,8 @@ from .validity_actions import extend_student_validity
 from .access import active_franchise, scoped_record
 from .student_import import student_import_page
 from .student_codes import CallingCodeUnavailable, create_student_with_code
+from .recharge_requests import submit_request
+from .input_validation import invalid_form, read_date, read_decimal, read_integer
 
 
 def get_current_franchise(request):
@@ -174,8 +180,12 @@ def school_add(request):
         elif School.objects.filter(code=code).exists():
             code = f"{code}-{School.objects.count() + 1}"
 
-        seats = int(request.POST.get('students') or request.POST.get('student_seats') or 400)
-        daily_cap = int(request.POST.get('daily_duration_cap') or 15)
+        try:
+            seats = read_integer(request.POST.get('students') or request.POST.get('student_seats') or 400, 'Student seats', 1)
+            daily_cap = read_integer(request.POST.get('daily_duration_cap') or 15, 'Daily duration cap', 1)
+            hostel_blocks_count = read_integer(request.POST.get('hostel_blocks_count') or 3, 'Hostel blocks')
+        except ValidationError as exc:
+            return invalid_form(exc)
 
         admin_username = request.POST.get('username', '').strip() or f"admin_{code.lower().replace('-', '_')}"
         admin_password = request.POST.get('password', '').strip()
@@ -200,7 +210,7 @@ def school_add(request):
                     country=request.POST.get('country', 'India'),
                     address=request.POST.get('address', ''),
                     timezone=request.POST.get('timezone', 'Asia/Kolkata'),
-                    hostel_blocks_count=int(request.POST.get('hostel_blocks_count') or 3),
+                    hostel_blocks_count=hostel_blocks_count,
                     franchise=franchise,
                     franchise_name_cache=franchise.name if franchise else '',
                     admin_name=request.POST.get('admin_name', 'Campus Administrator'),
@@ -430,6 +440,12 @@ def student_edit(request):
     )
 
     if request.method == "POST" and stu:
+        try:
+            dob = read_date(request.POST.get('date_of_birth'), 'Date of birth')
+            if request.POST.get('wallet_balance'):
+                stu.wallet_balance = read_decimal(request.POST['wallet_balance'], 'Wallet balance', max_digits=8)
+        except ValidationError as exc:
+            return invalid_form(exc)
         stu.name = request.POST.get('name', stu.name).strip()
         stu.class_name = request.POST.get('className', stu.class_name).strip()
         stu.section = request.POST.get('section', stu.section).strip()
@@ -439,16 +455,8 @@ def student_edit(request):
             stu.guardian_name = (request.POST.get('guardianName') or request.POST.get('guardian_name', stu.guardian_name)).strip()
         if 'pin' in request.POST and request.POST['pin'].strip():
             stu.pin = request.POST['pin'].strip()
-        if 'wallet_balance' in request.POST:
-            try:
-                stu.wallet_balance = float(request.POST['wallet_balance'])
-            except (ValueError, TypeError):
-                pass
-        if 'date_of_birth' in request.POST and request.POST['date_of_birth']:
-            try:
-                stu.date_of_birth = datetime.strptime(request.POST['date_of_birth'], "%Y-%m-%d").date()
-            except ValueError:
-                pass
+        if dob:
+            stu.date_of_birth = dob
         if 'status' in request.POST:
             stu.status = request.POST['status']
         stu.save()
@@ -470,19 +478,17 @@ def student_add(request):
     if request.method == "POST":
         school_code = request.POST.get('school')
         school = scoped_record(schools, school_code) if school_code else schools.first()
+        if school is None:
+            return HttpResponseBadRequest('Select an assigned school.')
         name = request.POST.get('name', '').strip()
         if not name:
             return HttpResponseBadRequest("Student name is required.")
 
         code = f"STU-{uuid.uuid4().hex[:12].upper()}"
-        dob = None
-        if request.POST.get('date_of_birth'):
-            try:
-                dob = datetime.strptime(request.POST['date_of_birth'], "%Y-%m-%d").date()
-            except ValueError:
-                pass
-
         try:
+            dob = read_date(request.POST.get('date_of_birth'), 'Date of birth')
+            wallet_balance = read_decimal(request.POST.get('wallet_balance') or 0, 'Wallet balance', max_digits=8)
+            remaining_minutes = read_integer(request.POST.get('remaining_minutes') or 120, 'Remaining minutes')
             create_student_with_code(
                 code=code,
                 name=name,
@@ -495,11 +501,13 @@ def student_add(request):
                 secondary_phone=request.POST.get('secondaryPhone') or request.POST.get('secondary_phone', ''),
                 pin=request.POST.get('pin', '1234'),
                 date_of_birth=dob,
-                wallet_balance=float(request.POST.get('wallet_balance') or 0),
-                remaining_minutes=int(request.POST.get('remaining_minutes') or 120),
-                daily_limit_min=school.daily_duration_cap if school else 15,
+                wallet_balance=wallet_balance,
+                remaining_minutes=remaining_minutes,
+                daily_limit_min=school.daily_duration_cap,
                 status=request.POST.get('status', 'Active')
             )
+        except ValidationError as exc:
+            return invalid_form(exc)
         except CallingCodeUnavailable as exc:
             return HttpResponse(str(exc), status=409)
         return redirect('/franchise/students/list.html')
@@ -569,6 +577,7 @@ def classes_list(request):
     classes_data = [
         {
             "id": c.code,
+            "classId": c.pk,
             "className": f"{c.school.name} — {c.name}" if schools.count() > 1 else c.name,
             "supervisor": c.supervisor or "Faculty Coordinator",
             "sectionsCount": c.sections.filter(status='Active').count(),
@@ -585,10 +594,24 @@ def classes_list(request):
         "franchise": franchise,
         "schools": schools,
         "classes": classes_qs,
-        "classes_json": json.dumps(classes_data),
+        "classes_data": classes_data,
         "total_classes": classes_qs.count(),
     }
     return render(request, 'franchise/classes/index.html', context)
+
+
+def class_sections(request):
+    franchise = get_current_franchise(request)
+    class_id = request.GET.get('class', '')
+    if not class_id.isascii() or not class_id.isdecimal() or len(class_id) > 18:
+        raise Http404('Class not found.')
+    academic_class = get_object_or_404(
+        AcademicClass.objects.select_related('school'), pk=class_id, school__franchise=franchise,
+    )
+    sections = academic_class.sections.filter(school=academic_class.school).order_by('name')
+    return render(request, 'franchise/classes/index.html', {
+        'franchise': franchise, 'selected_class': academic_class, 'sections': sections,
+    })
 
 
 def calling_duration(request):
@@ -696,8 +719,21 @@ def validity_overview(request):
 
 def recharges_overview(request):
     """Franchise: Territory recharge requests and credit allocations."""
-    franchise = Franchise.objects.filter(user=request.user, status='Active').first()
-    recharges_qs = StudentRecharge.objects.filter(school__franchise=franchise) if franchise else StudentRecharge.objects.none()
+    franchise = get_current_franchise(request)
+    plans = RechargePlan.objects.filter(Q(school__isnull=True) | Q(school__franchise=franchise), status='Active')
+    if request.method == 'POST':
+        student = scoped_record(Student.objects.filter(school__franchise=franchise),
+                                request.POST.get('student_id'), 'code', 'calling_code')
+        plan = scoped_record(plans, request.POST.get('plan_code'))
+        try:
+            submit_request(request_id=uuid.UUID(request.POST.get('request_id', '')), franchise=franchise,
+                           student=student, plan=plan, actor=request.user)
+        except ValueError as exc:
+            messages.error(request, str(exc))
+        else:
+            messages.success(request, 'Recharge request submitted.')
+        return redirect(request.path)
+    recharges_qs = StudentRecharge.objects.filter(school__franchise=franchise)
     recharges_qs = recharges_qs.select_related('student', 'school').order_by('-created_at')
 
     recharges_data = [
@@ -722,6 +758,10 @@ def recharges_overview(request):
         "franchise": franchise,
         "recharges": recharges_qs,
         "recharges_json": json.dumps(recharges_data),
+        "request_id": uuid.uuid4(),
+        "request_plans": plans.order_by('name'),
+        "credit_requests": FranchiseRechargeRequest.objects.filter(franchise=franchise)
+            .select_related('school', 'student', 'plan').order_by('-created_at')[:50],
     }
     return render(request, 'franchise/recharges/index.html', context)
 
@@ -816,7 +856,7 @@ def transactions_overview(request):
             "franchise": franchise.name if franchise else "Regional Partner",
             "category": "Student Recharge",
             "method": r.payment_mode or "Campus Desk",
-            "reference": r.voucher_ref or f"REF-{r.id:06d}",
+            "reference": r.voucher_ref or r.payment_reference or "—",
             "amount": float(r.amount),
             "status": r.status,
         }
@@ -830,12 +870,21 @@ def transactions_overview(request):
     context = {
         "franchise": franchise,
         "recharges": recharges_qs,
-        "transactions_json": json.dumps(transactions_data),
+        "transactions_data": transactions_data,
         "total_count": total_count,
         "successful_count": successful_count,
         "total_volume": total_volume,
     }
     return render(request, 'franchise/transactions/index.html', context)
+
+
+def transaction_details(request):
+    franchise = get_current_franchise(request)
+    recharge = get_object_or_404(
+        StudentRecharge.objects.select_related('school', 'student'),
+        recharge_id=request.GET.get('id'), school__franchise=franchise,
+    )
+    return render(request, 'franchise/transactions/index.html', {'franchise': franchise, 'recharge': recharge})
 
 
 def call_history(request):
@@ -1032,6 +1081,72 @@ def export_reports_csv(request):
             s.subscription_plan,
             s.status
         ])
+    return response
+
+
+def _student_reporting_data(request):
+    franchise = get_current_franchise(request)
+    schools = School.objects.filter(franchise=franchise).order_by('name')
+    students = Student.objects.filter(school__in=schools).select_related('school')
+
+    class Filters(forms.Form):
+        school = forms.ModelChoiceField(queryset=schools, required=False)
+        student = forms.CharField(max_length=120, required=False, label='Student name or code')
+        from_date = forms.DateField(required=False, widget=forms.DateInput(attrs={'type':'date'}))
+        to_date = forms.DateField(required=False, widget=forms.DateInput(attrs={'type':'date'}))
+
+        def clean(self):
+            data = super().clean()
+            if data.get('from_date') and data.get('to_date') and data['from_date'] > data['to_date']:
+                self.add_error('to_date', 'Choose a date on or after the start date.')
+            return data
+
+    filters = Filters(request.GET)
+    for field in filters.fields.values():
+        field.widget.attrs['class'] = 's2d-select' if isinstance(field.widget, forms.Select) else 's2d-input'
+    if not filters.is_valid():
+        return filters, students.none()
+    data = filters.cleaned_data
+    if data['school']:
+        students = students.filter(school=data['school'])
+    if data['student']:
+        search = data['student']
+        students = students.filter(Q(name__icontains=search) | Q(code__iexact=search) | Q(calling_code__iexact=search))
+    window = Q(call_records__school__in=schools)
+    if data['from_date']:
+        window &= Q(call_records__start_time__date__gte=data['from_date'])
+    if data['to_date']:
+        window &= Q(call_records__start_time__date__lte=data['to_date'])
+    rows = students.annotate(
+        call_count=Count('call_records', filter=window),
+        connected_seconds=Sum('call_records__duration_seconds', filter=window & Q(call_records__call_status='Completed'), default=0),
+    ).order_by('school__name', 'name', 'code')
+    return filters, rows
+
+
+def student_reports(request):
+    filters, rows = _student_reporting_data(request)
+    page = Paginator(rows, 50).get_page(request.GET.get('page'))
+    query = request.GET.copy()
+    query.pop('page', None)
+    return render(request, 'franchise/reports/students.html', {
+        'filters': filters, 'report_page': page, 'filter_query': query.urlencode(),
+        'export_url': reverse('source2destination:franchise_student_reports_csv'),
+    })
+
+
+def export_student_reports_csv(request):
+    filters, rows = _student_reporting_data(request)
+    if filters.errors:
+        return HttpResponseBadRequest('Correct the report filters before exporting.')
+    response = HttpResponse(content_type='text/csv; charset=utf-8')
+    response['Content-Disposition'] = 'attachment; filename="franchise-student-reports.csv"'
+    writer = csv.writer(response)
+    writer.writerow(['School', 'Student Code', 'Student', 'Class', 'Section', 'Call Attempts', 'Connected Seconds'])
+    for student in rows.iterator():
+        cells = [student.school.name, student.code, student.name, student.class_name, student.section]
+        escaped = [f"'{cell}" if cell.lstrip().startswith(('=', '+', '-', '@')) else cell for cell in cells]
+        writer.writerow([*escaped, student.call_count, student.connected_seconds])
     return response
 
 

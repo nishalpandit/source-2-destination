@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="{% static 'css/animations.css' %}">
   <link rel="stylesheet" href="{% static 'css/responsive.css' %}">
 </head>
-<body data-role="franchise" data-root="../../" data-route="franchise/classes/index.html" data-section="Academics" data-page-title="Classes & Sections">
+<body data-role="franchise" data-root="../../" data-route="franchise/classes/{% if selected_class %}sections{% else %}index{% endif %}.html" data-section="Academics" data-page-title="Classes & Sections">
   <div class="app-shell">
     <aside class="app-sidebar" id="app-sidebar">
       {% include 'includes/sidebar_franchise.html' %}
@@ -27,7 +27,31 @@
       <header class="app-topbar" id="app-topbar"></header>
       <main class="app-content">
 
-        <!-- Sleek Action Toolbar -->
+        {% if selected_class %}
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3 pb-2 border-bottom border-s2d">
+          <h1 class="s2d-card-title">{{ selected_class.name }} sections · {{ selected_class.school.name }}</h1>
+          <a href="{% url 'source2destination:franchise_classes_list_html' %}" class="btn-s2d btn-s2d-secondary"><i data-lucide="arrow-left"></i><span>Back to Classes</span></a>
+        </div>
+        <div class="s2d-card">
+          <div class="s2d-card-body table-responsive">
+            <table class="s2d-table">
+              <thead>
+                <tr><th>Section</th><th>Hostel Wing</th><th>Advisor</th><th>Calling Booth</th><th>Status</th></tr>
+              </thead>
+              <tbody>
+                {% for section in sections %}
+                <tr>
+                  <td>{{ section.name }}</td><td>{{ section.room_wing|default:"—" }}</td>
+                  <td>{{ section.advisor|default:"—" }}</td><td>{{ section.assigned_booth }}</td><td>{{ section.status }}</td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="5">No sections have been added to this class.</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        {% else %}
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3 pb-2 border-bottom border-s2d">
           <div class="d-flex align-items-center gap-2">
             <span class="d-inline-block" style="width:8px;height:8px;border-radius:50%;background:#0d9488;"></span>
@@ -67,6 +91,7 @@
             </form>
           </div>
         </div>
+        {% endif %}
     
       </main>
     </div>
@@ -84,11 +109,12 @@
   <script src="{% static 'js/forms.js' %}"></script>
   <script src="{% static 'js/charts.js' %}"></script>
   <script src="{% static 'js/animations.js' %}"></script>
-  <script>
-    if (window.S2D_DEMO && {{ classes_json|safe }}) {
-      window.S2D_DEMO.classes = {{ classes_json|safe }};
-    }
-  </script>
+  {% if not selected_class %}
+    {{ classes_data|json_script:"franchise-classes-data" }}
+    <script>
+      window.S2D_DEMO.classes = JSON.parse(document.getElementById('franchise-classes-data').textContent);
+    </script>
+  {% endif %}
   <script src="{% static 'js/app.js' %}"></script>
 </body>
 </html>
