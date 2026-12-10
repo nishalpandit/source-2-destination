@@ -47,7 +47,7 @@
         <div class="s2d-modal-backdrop" id="extend-validity-modal">
           <div class="s2d-modal-dialog">
             <div class="s2d-modal-header"><h3 class="s2d-card-title">Extend Student Account Validity</h3><button type="button" class="btn-s2d btn-s2d-ghost btn-icon-s2d" data-modal-close><i data-lucide="x"></i></button></div>
-            <form method="POST" action="overview.html" data-s2d-form data-success-title="Validity Extension Applied" data-success-desc="Validity extended for school cohort.">
+            <form method="POST" action="overview.html" data-s2d-form data-server-submit>
               {% csrf_token %}
               <div class="s2d-modal-body">
                 <div class="s2d-field">

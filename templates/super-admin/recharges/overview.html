@@ -77,6 +77,30 @@
           </div>
           {% endfor %}
         </div>
+        <div class="s2d-card mb-4">
+          <div class="s2d-card-header"><h3 class="s2d-card-title">Pending Franchise Credit Requests</h3></div>
+          <div class="s2d-table-wrap">
+            <table class="s2d-table">
+              <thead><tr><th>Franchise</th><th>School / Student</th><th>Plan</th><th>Amount</th><th>Decision</th></tr></thead>
+              <tbody>
+                {% for item in pending_franchise_credits %}
+                  <tr>
+                    <td>{{ item.franchise.name }}</td><td>{{ item.school.name }} / {{ item.student.name }}</td>
+                    <td>{{ item.plan.name }}</td><td>₹{{ item.quoted_amount }}</td>
+                    <td>
+                      <form method="post" class="d-flex gap-2">
+                        {% csrf_token %}
+                        <input type="hidden" name="request_id" value="{{ item.request_id }}">
+                        <button class="btn-s2d btn-s2d-primary btn-sm-s2d" name="action" value="approve_franchise_credit">Approve Credit</button>
+                        <button class="btn-s2d btn-s2d-secondary btn-sm-s2d" name="action" value="reject_franchise_credit">Reject</button>
+                      </form>
+                    </td>
+                  </tr>
+                {% empty %}<tr><td colspan="5">No pending franchise requests.</td></tr>{% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
         <div class="s2d-card"><div class="s2d-card-header"><h3 class="s2d-card-title">Direct Calling Plan / Credit Allocation</h3></div><div class="s2d-card-body">
           <form method="post">
             {% csrf_token %}

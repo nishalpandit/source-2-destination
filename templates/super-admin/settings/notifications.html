@@ -31,7 +31,7 @@
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3 pb-2 border-bottom border-s2d">
           <div class="d-flex align-items-center gap-2">
             <span class="d-inline-block" style="width:8px;height:8px;border-radius:50%;background:#4f46e5;"></span>
-            <span class="fw-semibold text-heading" style="font-size:0.92rem;">Notification Templates &amp; Dispatch History</span>
+            <span class="fw-semibold text-heading" style="font-size:0.92rem;">Notification Templates &amp; Settings</span>
           </div>
           
         </div>
@@ -39,8 +39,16 @@
           <div class="col-lg-6">
             <div class="s2d-card h-100"><div class="s2d-card-header"><h3 class="s2d-card-title">SMS &amp; Low-Balance Alert Settings</h3></div>
               <div class="s2d-card-body">
-                <form method="POST" action="notifications.html" data-s2d-form data-success-title="Notification Settings Saved" data-success-desc="SMS sender ID and warning threshold updated in database.">
+                <form method="post">
                   {% csrf_token %}
+                  <div class="s2d-field">
+                    <label class="s2d-label" for="notice-subject">Validity Notice Subject</label>
+                    <input id="notice-subject" type="text" name="subject" class="s2d-input" maxlength="160" value="{{ settings.validity_notice_subject }}" required>
+                  </div>
+                  <div class="s2d-field">
+                    <label class="s2d-label" for="notice-body">Validity Notice Message</label>
+                    <textarea id="notice-body" name="body" class="s2d-textarea" maxlength="2000" required>{{ settings.validity_notice_body }}</textarea>
+                  </div>
                   <div class="s2d-field">
                     <label class="s2d-label">SMS Sender ID <span class="req-star">*</span></label>
                     <input type="text" name="sms_sender_id" class="s2d-input mono-code" value="{{ settings.sms_sender_id|default:'S2DEDU' }}" required>

@@ -35,7 +35,7 @@
 
         <div class="s2d-card">
           <div class="s2d-card-body">
-            <form method="POST" action="add.html" data-s2d-form data-warn-unsaved="true" data-redirect="list.html" data-success-title="School Tenant Created" data-success-desc="New school registered in the database.">
+            <form method="POST" action="add.html" data-s2d-form data-server-submit data-warn-unsaved="true">
               {% csrf_token %}
               <div class="s2d-form-section">
                 <div class="form-section-meta">

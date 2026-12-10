@@ -36,17 +36,17 @@
           <div class="d-flex align-items-center gap-2"><button type="button" class="btn-s2d btn-s2d-secondary" onclick="window.print()"><i data-lucide="printer"></i><span>Print Receipt</span></button>
             <a href="overview.html" class="btn-s2d btn-s2d-secondary"><i data-lucide="arrow-left"></i><span>Back to Ledger</span></a></div>
         </div>
-        <div class="s2d-card"><div class="s2d-card-header"><h3 class="s2d-card-title">Invoice &amp; Gateway Breakdown</h3><span class="s2d-badge s2d-badge-success" data-bind-field="status">Successful</span></div>
+        <div class="s2d-card"><div class="s2d-card-header"><h3 class="s2d-card-title">Invoice &amp; Gateway Breakdown</h3><span class="s2d-badge {% if txn.status == 'Successful' %}s2d-badge-success{% elif txn.status == 'Failed' %}s2d-badge-danger{% else %}s2d-badge-warning{% endif %}">{{ txn.status }}</span></div>
           <div class="s2d-card-body">
             <div class="kv-grid mb-4">
-              <div><div class="kv-item-label">Transaction ID</div><div class="kv-item-value mono-code" data-bind-field="id">TXN-30001</div></div>
-              <div><div class="kv-item-label">Gateway Reference</div><div class="kv-item-value mono-code" data-bind-field="reference">STRP-994821A</div></div>
-              <div><div class="kv-item-label">Institution</div><div class="kv-item-value" data-bind-field="entity">Oakridge Residential Academy</div></div>
-              <div><div class="kv-item-label">Franchise Partner</div><div class="kv-item-value" data-bind-field="franchise">North-East EduNet Partners</div></div>
-              <div><div class="kv-item-label">Transaction Category</div><div class="kv-item-value" data-bind-field="category">Student Recharge</div></div>
-              <div><div class="kv-item-label">Payment Instrument</div><div class="kv-item-value" data-bind-field="method">Visa •••• 4242</div></div>
-              <div><div class="kv-item-label">Timestamp</div><div class="kv-item-value mono-code" data-bind-field="date">2026-11-10 08:30</div></div>
-              <div><div class="kv-item-label">Total Settled</div><div class="kv-item-value mono-code">₹<span data-bind-field="amount">{{ txn.amount|default:'76560.00' }}</span></div></div>
+              <div><div class="kv-item-label">Transaction ID</div><div class="kv-item-value mono-code">{{ txn.transaction_id }}</div></div>
+              <div><div class="kv-item-label">Gateway Reference</div><div class="kv-item-value mono-code">{{ txn.gateway_reference|default:"—" }}</div></div>
+              <div><div class="kv-item-label">Institution</div><div class="kv-item-value">{{ txn.school.name }}</div></div>
+              <div><div class="kv-item-label">Franchise Partner</div><div class="kv-item-value">{{ txn.franchise.name|default:"—" }}</div></div>
+              <div><div class="kv-item-label">Transaction Category</div><div class="kv-item-value">{{ txn.category }}</div></div>
+              <div><div class="kv-item-label">Payment Instrument</div><div class="kv-item-value">{{ txn.payment_method }}</div></div>
+              <div><div class="kv-item-label">Timestamp</div><div class="kv-item-value mono-code">{{ txn.created_at|date:"Y-m-d H:i" }}</div></div>
+              <div><div class="kv-item-label">Transaction Amount</div><div class="kv-item-value mono-code">₹{{ txn.amount|floatformat:2 }}</div></div>
             </div>
           </div>
         </div>
@@ -67,14 +67,6 @@
   <script src="{% static 'js/forms.js' %}"></script>
   <script src="{% static 'js/charts.js' %}"></script>
   <script src="{% static 'js/animations.js' %}"></script>
-  <script>
-    if (window.S2D_DEMO && {{ txn_json|safe }}) {
-      const t = {{ txn_json|safe }};
-      window.S2D_DEMO.transactions = window.S2D_DEMO.transactions || [];
-      const idx = window.S2D_DEMO.transactions.findIndex(txn => txn.id === t.id);
-      if (idx >= 0) { window.S2D_DEMO.transactions[idx] = t; } else { window.S2D_DEMO.transactions.unshift(t); }
-    }
-  </script>
   <script src="{% static 'js/app.js' %}"></script>
 </body>
 </html>

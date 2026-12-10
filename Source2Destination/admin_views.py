@@ -7,6 +7,8 @@ import os
 import csv
 import json
 import uuid
+from calendar import monthrange
+from django import forms
 from django.contrib import messages
 from datetime import timedelta
 from django.shortcuts import render, redirect, get_object_or_404
@@ -15,14 +17,15 @@ from django.template.loader import get_template
 from django.template import TemplateDoesNotExist
 from django.utils import timezone
 from django.contrib.auth.models import User
-from django.db import transaction
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 from django.db.models import Sum, Count, Q, Avg, Min, Max
 from .models import (
     School, Franchise, Student, GlobalDurationRule, CampusDurationRule,
     CallingScheduleRule, GlobalValidityRule, RechargePlan, StudentRecharge,
     ValidityExtensionLog, KioskDevice, DeviceAssignment, HostelWarden, CallRecord,
     SchoolAdminProfile, CampusSubscription, FinancialTransaction, SystemAuditLog,
-    PlatformSetting
+    PlatformSetting, FranchiseRechargeRequest
 )
 from .calling_services import (
     get_global_duration_rule, get_global_validity_rule,
@@ -31,8 +34,11 @@ from .calling_services import (
 
 
 from .validity_actions import extend_student_validity
+from .recharge_requests import decide_request
 from .plan_forms import RechargePlanForm, SchoolCallingPolicyForm
 from .device_access import device_enabled, issue_enrollment_token, revoke_device_credentials
+from .input_validation import invalid_form, read_decimal, read_integer
+from .access import scoped_record
 
 
 def log_admin_action(actor="Super Admin", action_type="UPDATE", domain="General", target_id="", description="", ip="127.0.0.1"):
@@ -204,8 +210,12 @@ def school_add(request):
         franchise_id = request.POST.get('franchise_id')
         franchise = Franchise.objects.filter(Q(code=franchise_id) | Q(id=franchise_id if str(franchise_id).isdigit() else 0)).first()
 
-        seats = int(request.POST.get('student_seats') or 550)
-        daily_cap = int(request.POST.get('daily_duration_cap') or 15)
+        try:
+            seats = read_integer(request.POST.get('student_seats') or 550, 'Student seats', 1)
+            daily_cap = read_integer(request.POST.get('daily_duration_cap') or 15, 'Daily duration cap', 1)
+            hostel_blocks_count = read_integer(request.POST.get('hostel_blocks_count') or 4, 'Hostel blocks')
+        except ValidationError as exc:
+            return invalid_form(exc)
         status = "Active" if request.POST.get('activate_immediately') else "Suspended"
 
         school = School.objects.create(
@@ -220,7 +230,7 @@ def school_add(request):
             country=request.POST.get('country', 'India'),
             address=request.POST.get('address', ''),
             timezone=request.POST.get('timezone', 'Asia/Kolkata'),
-            hostel_blocks_count=int(request.POST.get('hostel_blocks_count') or 4),
+            hostel_blocks_count=hostel_blocks_count,
             franchise=franchise,
             franchise_name_cache=franchise.name if franchise else '',
             admin_name=request.POST.get('admin_name', 'Campus Administrator'),
@@ -484,11 +494,19 @@ def calling_duration(request):
         return redirect(f'{request.path}?school={policy_school.pk}')
 
     if request.method == "POST" and not policy_post:
-        rule.default_call_duration = int(request.POST.get('default_call', rule.default_call_duration))
-        rule.hard_max_call_duration = int(request.POST.get('max_call', rule.hard_max_call_duration))
-        rule.max_daily_student_cap = int(request.POST.get('max_daily', rule.max_daily_student_cap))
-        rule.max_weekly_student_cap = int(request.POST.get('max_weekly', rule.max_weekly_student_cap))
-        rule.low_balance_warn_sec = int(request.POST.get('warn_sec', rule.low_balance_warn_sec))
+        fields = (
+            ('default_call', 'default_call_duration', 'Default call duration', 3, 30),
+            ('max_call', 'hard_max_call_duration', 'Hard call duration limit', 5, 60),
+            ('max_daily', 'max_daily_student_cap', 'Daily cap', 5, 90),
+            ('max_weekly', 'max_weekly_student_cap', 'Weekly cap', 15, 300),
+            ('warn_sec', 'low_balance_warn_sec', 'Low balance warning threshold', 15, 180),
+        )
+        try:
+            for key, attribute, label, minimum, maximum in fields:
+                if key in request.POST:
+                    setattr(rule, attribute, read_integer(request.POST[key], label, minimum, maximum))
+        except ValidationError as exc:
+            return invalid_form(exc)
         rule.save()
         return redirect('/super-admin/calling-duration/index.html')
 
@@ -530,7 +548,11 @@ def validity_rules(request):
     rule = get_global_validity_rule()
 
     if request.method == "POST":
-        rule.grace_period_hours = int(request.POST.get('grace_hours', rule.grace_period_hours))
+        try:
+            if 'grace_hours' in request.POST:
+                rule.grace_period_hours = read_integer(request.POST['grace_hours'], 'Grace period (hours)', 0, 168)
+        except ValidationError as exc:
+            return invalid_form(exc)
         rule.reminder_days = request.POST.get('reminder_days', rule.reminder_days)
         rule.preserve_unused_minutes = ('preserve_unused' in request.POST) or (request.POST.get('preserve_unused_minutes') == 'on')
         rule.auto_suspend_on_expiry = ('auto_suspend' in request.POST) or (request.POST.get('auto_suspend_on_expiry') == 'on')
@@ -550,11 +572,18 @@ def validity_extend_student(request):
 def validity_overview(request):
     """Super Admin: Monitor student calling accounts validity & bulk extension."""
     if request.method == "POST":
-        school_code = request.POST.get('school')
-        days = int(request.POST.get('days', 90))
-        reason = request.POST.get('reason', 'Administrative term extension')
-        school = School.objects.filter(code=school_code).first()
-        ValidityService.bulk_extend(school, days, reason)
+        try:
+            days = read_integer(request.POST.get('days', 90), 'Extension duration (days)', 7, 365)
+        except ValidationError as exc:
+            return invalid_form(exc)
+        school = get_object_or_404(School, code=request.POST.get('school'))
+        reason = request.POST.get('reason', '').strip() or 'Administrative term extension'
+        if len(reason) > 255:
+            return HttpResponseBadRequest('The extension reason can contain up to 255 characters.')
+        try:
+            ValidityService.bulk_extend(school, days, reason)
+        except OverflowError:
+            return HttpResponseBadRequest('The extension would exceed the valid date range.')
         return redirect('/super-admin/validity/overview.html')
 
     students_qs = Student.objects.select_related('school').order_by('-id')
@@ -608,6 +637,20 @@ def recharges_overview(request):
     """Super Admin: Dual Calling & Recharge Plans catalog and direct student allocation."""
     if request.method == "POST":
         action = request.POST.get('action', 'allocate')
+        if action in ('approve_franchise_credit', 'reject_franchise_credit'):
+            decision = 'Approved' if action == 'approve_franchise_credit' else 'Rejected'
+            try:
+                item = decide_request(request_id=uuid.UUID(request.POST.get('request_id', '')),
+                                      decision=decision, actor=request.user)
+            except FranchiseRechargeRequest.DoesNotExist:
+                raise Http404('Credit request not found.') from None
+            except ValueError as exc:
+                messages.error(request, str(exc))
+            else:
+                messages.success(request, f'Recharge request status: {item.status}.')
+                log_admin_action(request.user.username, 'UPDATE', 'Franchise Credit', str(item.request_id),
+                                 f'Recharge request status: {item.status}.')
+            return redirect(request.path)
         if action == 'disable_plan':
             plan = get_object_or_404(RechargePlan, code=request.POST.get('plan_code'))
             plan.status = 'Draft'
@@ -640,6 +683,8 @@ def recharges_overview(request):
     context = {
         "plans": plans,
         "schools": schools,
+        "pending_franchise_credits": FranchiseRechargeRequest.objects.filter(status='Pending')
+            .select_related('student', 'school', 'franchise', 'plan').order_by('created_at')[:50],
     }
     return render(request, 'super-admin/recharges/overview.html', context)
 
@@ -754,7 +799,12 @@ def franchise_add(request):
         email = request.POST.get('email', '').strip()
         phone = request.POST.get('phone', '').strip()
         territory = request.POST.get('territory', '').strip()
-        commission_rate = request.POST.get('commission_rate', '15.00').strip()
+        try:
+            commission_rate = read_decimal(
+                request.POST.get('commission_rate', '15.00'), 'Commission rate', max_digits=5, maximum=100,
+            )
+        except ValidationError as exc:
+            return invalid_form(exc)
         status = request.POST.get('status', 'Active')
 
         if not code:
@@ -765,31 +815,24 @@ def franchise_add(request):
         if not franchise_username:
             franchise_username = f"franchise_{code.lower().replace('-', '_')}"
 
-        franchise_user = User.objects.filter(username__iexact=franchise_username).first()
-        if not franchise_user:
-            franchise_user = User.objects.create_user(
-                username=franchise_username,
-                email=email,
-                password=franchise_password,
-                first_name=partner_contact or name
-            )
-        else:
-            franchise_user.email = email
-            if franchise_password:
-                franchise_user.set_password(franchise_password)
-            franchise_user.save()
+        if User.objects.filter(username__iexact=franchise_username).exists():
+            return HttpResponseBadRequest('That username is already assigned. Choose a new username.')
+        if Franchise.objects.filter(code=code).exists():
+            return HttpResponseBadRequest('That franchise code is already assigned.')
 
-        franchise = Franchise.objects.create(
-            code=code,
-            name=name,
-            partner_contact=partner_contact,
-            email=email,
-            phone=phone,
-            territory=territory,
-            commission_rate=float(commission_rate) if commission_rate else 15.00,
-            status='Active' if status in ['Active', 'active'] else 'Suspended',
-            user=franchise_user
-        )
+        try:
+            with transaction.atomic():
+                franchise_user = User.objects.create_user(
+                    username=franchise_username, email=email, password=franchise_password,
+                    first_name=partner_contact or name,
+                )
+                franchise = Franchise.objects.create(
+                    code=code, name=name, partner_contact=partner_contact, email=email,
+                    phone=phone, territory=territory, commission_rate=commission_rate,
+                    status='Active' if status.lower() == 'active' else 'Suspended', user=franchise_user,
+                )
+        except IntegrityError:
+            return HttpResponseBadRequest('The franchise or login could not be created. Check the code and username.')
 
         log_admin_action(
             actor="Super Admin",
@@ -1325,56 +1368,86 @@ def subscriptions_overview(request):
     return render(request, 'super-admin/subscriptions/overview.html', context)
 
 
+class SubscriptionContractForm(forms.Form):
+    planName = forms.ChoiceField(widget=forms.Select(attrs={'class': 's2d-select'}))
+    studentSeats = forms.IntegerField(
+        min_value=1, max_value=2_147_483_647, widget=forms.NumberInput(attrs={'class': 's2d-input'}),
+    )
+    deviceSeats = forms.IntegerField(
+        min_value=1, max_value=2_147_483_647, widget=forms.NumberInput(attrs={'class': 's2d-input'}),
+    )
+    expiryDate = forms.DateField(
+        input_formats=['%Y-%m-%d'],
+        widget=forms.DateInput(format='%Y-%m-%d', attrs={'class': 's2d-input', 'type': 'date'}),
+    )
+
+
 def subscription_create(request):
-    """
-    Super Admin: Provision or renew campus subscription contracts.
-    """
+    """Create or edit a campus subscription contract."""
     schools = School.objects.all().order_by('name')
-    if request.method == 'POST':
-        school_code = request.POST.get('school', '').strip()
-        plan_name = request.POST.get('planName', 'Enterprise Boarding Annual').strip()
-        student_seats = int(request.POST.get('studentSeats', 750) or 750)
-        device_seats = int(request.POST.get('deviceSeats', 35) or 35)
-        expiry_date_str = request.POST.get('expiryDate', '').strip()
-
-        school = get_object_or_404(schools, code=school_code)
-
-        contract_value = 840000.00
-        if "5,90,000" in plan_name or "Growth" in plan_name:
-            contract_value = 590000.00
-        elif "1,85,000" in plan_name or "Quarterly" in plan_name:
-            contract_value = 185000.00
-
-        try:
-            exp_date = timezone.datetime.strptime(expiry_date_str, "%Y-%m-%d").date()
-        except Exception:
-            exp_date = timezone.now().date() + timedelta(days=365)
-
-        sub_id = f"SUB-{timezone.now().year}-{uuid.uuid4().hex[:12].upper()}"
-
-        sub = CampusSubscription.objects.create(
-            subscription_id=sub_id,
-            school=school,
-            plan_name=plan_name,
-            tier='Enterprise Boarding' if 'Enterprise' in plan_name else 'Standard Campus',
-            contract_value=contract_value,
-            student_seats=student_seats,
-            device_seats=device_seats,
-            expiry_date=exp_date,
-            auto_renew=True,
-            status='Active'
+    subscription = None
+    subscription_id = request.GET.get('id')
+    if subscription_id is not None:
+        subscription = get_object_or_404(CampusSubscription.objects.select_related('school'), subscription_id=subscription_id)
+    plans = {
+        'Enterprise Boarding Annual': ('₹8,40,000', 840000, 'Enterprise Boarding', 'Annual'),
+        'Campus Growth Annual': ('₹5,90,000', 590000, 'Standard Campus', 'Annual'),
+        'Standard Hostel Quarterly': ('₹1,85,000', 185000, 'Standard Campus', 'Quarterly'),
+    }
+    if subscription:
+        plans[subscription.plan_name] = (
+            f'₹{subscription.contract_value:,.2f}', subscription.contract_value, subscription.tier,
+            subscription.billing_cycle,
         )
 
+    initial = {
+        'planName': subscription.plan_name if subscription else 'Enterprise Boarding Annual',
+        'studentSeats': subscription.student_seats if subscription else 750,
+        'deviceSeats': subscription.device_seats if subscription else 35,
+        'expiryDate': subscription.expiry_date if subscription else timezone.localdate() + timedelta(days=365),
+    }
+    is_post = request.method == 'POST'
+    data = request.POST.copy() if is_post else None
+    if is_post:
+        for field in ('planName', 'studentSeats', 'deviceSeats'):
+            data.setdefault(field, initial[field])
+    form = SubscriptionContractForm(data, initial=initial)
+    form.fields['planName'].choices = [(name, f'{name} ({details[0]})') for name, details in plans.items()]
+    school = subscription.school if subscription else None
+
+    if is_post and not subscription:
+        school = get_object_or_404(schools, code=data.get('school'))
+    if is_post and form.is_valid():
+        plan_name = form.cleaned_data['planName']
+        action = 'UPDATE' if subscription else 'CREATE'
+        new_subscription = subscription is None
+        if new_subscription:
+            subscription = CampusSubscription(
+                subscription_id=f'SUB-{timezone.localdate().year}-{uuid.uuid4().hex[:12].upper()}',
+                school=school,
+            )
+        updated_fields = ['student_seats', 'device_seats', 'expiry_date']
+        if new_subscription or subscription.plan_name != plan_name:
+            _, subscription.contract_value, subscription.tier, subscription.billing_cycle = plans[plan_name]
+            subscription.plan_name = plan_name
+            updated_fields.extend(['plan_name', 'contract_value', 'tier', 'billing_cycle'])
+        subscription.student_seats = form.cleaned_data['studentSeats']
+        subscription.device_seats = form.cleaned_data['deviceSeats']
+        subscription.expiry_date = form.cleaned_data['expiryDate']
+        if new_subscription:
+            subscription.save()
+        else:
+            subscription.save(update_fields=updated_fields)
         log_admin_action(
-            actor="Super Admin",
-            action_type="CREATE",
-            domain="CampusSubscription",
-            target_id=sub.subscription_id,
-            description=f"Provisioned contract {sub.plan_name} for {school.name} (₹{contract_value:,.0f})"
+            actor=request.user.username, action_type=action, domain='CampusSubscription',
+            target_id=subscription.subscription_id,
+            description=f'Saved {subscription.plan_name} for {school.name} (₹{subscription.contract_value:,.2f}).',
         )
         return redirect('/super-admin/subscriptions/overview.html')
 
-    return render(request, 'super-admin/subscriptions/create.html', {"schools": schools})
+    return render(request, 'super-admin/subscriptions/create.html', {
+        'schools': schools, 'subscription': subscription, 'selected_school': school, 'form': form,
+    }, status=400 if is_post else 200)
 
 
 def payments_overview(request):
@@ -1421,28 +1494,10 @@ def payment_details(request):
     """
     Super Admin: Official Payment Receipt & Tax Invoice Inspector.
     """
-    txn_id = request.GET.get('id', '')
-    txn = FinancialTransaction.objects.filter(transaction_id=txn_id).select_related('school', 'franchise', 'student').first()
-    if not txn:
-        txn = FinancialTransaction.objects.first()
-
-    txn_dict = {
-        "id": txn.transaction_id if txn else "TXN-98421",
-        "date": txn.created_at.strftime("%Y-%m-%d %H:%M") if txn else "2026-11-10 14:22",
-        "entity": txn.school.name if txn and txn.school else "Doon Valley Residential Academy",
-        "franchise": txn.franchise.name if txn and txn.franchise else "North Telecom Franchise",
-        "category": txn.category if txn else "Annual Subscription",
-        "method": txn.payment_method if txn else "Razorpay / UPI",
-        "reference": txn.gateway_reference if txn else "pay_L8x92KdN",
-        "amount": float(txn.amount) if txn else 76560.00,
-        "status": txn.status if txn else "Successful"
-    }
-
-    context = {
-        "txn": txn,
-        "txn_json": json.dumps(txn_dict),
-    }
-    return render(request, 'super-admin/payments/details.html', context)
+    txn = get_object_or_404(
+        FinancialTransaction.objects.select_related('school', 'franchise'), transaction_id=request.GET.get('id'),
+    )
+    return render(request, 'super-admin/payments/details.html', {'txn': txn})
 
 
 # --- Call Logs & Reports ---
@@ -1614,6 +1669,12 @@ def settings_notifications(request):
     """
     settings = PlatformSetting.get_settings()
     if request.method == 'POST':
+        subject = (request.POST.get('subject') or settings.validity_notice_subject).strip()
+        body = (request.POST.get('body') or settings.validity_notice_body).strip()
+        if not subject or not body or len(subject) > 160 or len(body) > 2000:
+            return HttpResponseBadRequest('Enter a subject up to 160 characters and a message up to 2,000 characters.')
+        settings.validity_notice_subject = subject
+        settings.validity_notice_body = body
         settings.sms_sender_id = (request.POST.get('sms_sender_id') or settings.sms_sender_id).strip()[:32]
         try:
             settings.low_balance_threshold_minutes = max(1, int(request.POST.get('threshold') or settings.low_balance_threshold_minutes or 15))
@@ -1626,7 +1687,7 @@ def settings_notifications(request):
             action_type="UPDATE",
             domain="Notifications",
             target_id="sms-gateway",
-            description=f"Updated SMS sender ID ({settings.sms_sender_id}) and low-balance warning ({settings.low_balance_threshold_minutes}m)"
+            description=f"Updated validity notification template, SMS sender ID ({settings.sms_sender_id}), and low-balance threshold."
         )
         return redirect('/super-admin/settings/notifications.html')
 
@@ -1670,7 +1731,7 @@ def _parse_admin_post_data(request):
             data = json.loads(request.body.decode('utf-8'))
         except Exception:
             pass
-    if not data:
+    if not isinstance(data, dict) or not data:
         data = request.POST.dict()
     return data
 
@@ -1810,54 +1871,51 @@ def device_toggle_status(request):
     return JsonResponse({'status': 'success', 'new_status': target, 'count': len(devices)})
 
 
+@transaction.atomic
 def subscription_renew(request):
     """Super Admin: Renew campus subscription term by +1 or more years."""
     if request.method != "POST":
         return JsonResponse({"error": "POST_REQUIRED"}, status=405)
     data = _parse_admin_post_data(request)
-    target_id = (data.get('school_code') or data.get('id') or data.get('school') or '').strip()
-    years = int(data.get('years') or 1)
+    try:
+        years = read_integer(data.get('years', 1), 'Renewal term (years)', 1, 100)
+    except ValidationError as exc:
+        return JsonResponse({'error': 'INVALID_RENEWAL_TERM', 'message': exc.messages[0]}, status=400)
 
-    school = School.objects.filter(Q(code=target_id) | Q(name__icontains=target_id)).first()
-    if not school:
-        sub = CampusSubscription.objects.filter(id=int(target_id) if target_id.isdigit() else 0).first()
-        if sub:
-            school = sub.school
+    subscriptions = CampusSubscription.objects.select_for_update().select_related('school')
+    identifier = data.get('subscription_id') or data.get('id')
+    try:
+        if identifier:
+            sub = scoped_record(subscriptions, identifier, 'subscription_id')
+        else:
+            school_code = data.get('school_code') or data.get('school')
+            sub = subscriptions.filter(school__code=school_code).order_by('-start_date', '-pk').first()
+            if sub is None:
+                sub = scoped_record(subscriptions, school_code, 'subscription_id')
+    except Http404:
+        return JsonResponse({'error': 'SUBSCRIPTION_NOT_FOUND', 'message': 'Subscription not found.'}, status=404)
 
-    new_expiry_date = timezone.now().date() + timedelta(days=365 * years)
-    if school:
-        school.status = 'Active'
-        school.save(update_fields=['status'])
+    base_date = max(sub.expiry_date, timezone.localdate())
+    expiry_year = base_date.year + years
+    if expiry_year > 9999:
+        return JsonResponse({'error': 'INVALID_EXPIRY_DATE', 'message': 'Renewal exceeds the valid date range.'}, status=400)
+    last_day = monthrange(expiry_year, base_date.month)[1]
+    new_expiry_date = base_date.replace(year=expiry_year, day=min(base_date.day, last_day))
+    sub.expiry_date = new_expiry_date
+    sub.status = 'Active'
+    sub.save(update_fields=['expiry_date', 'status'])
+    if sub.school.status != 'Active':
+        sub.school.status = 'Active'
+        sub.school.save(update_fields=['status'])
 
-        sub, _ = CampusSubscription.objects.get_or_create(
-            school=school,
-            defaults={
-                "subscription_id": f"SUB-{school.code}",
-                "plan_name": getattr(school, 'subscription_plan', 'Enterprise Cloud') or "Enterprise Cloud",
-                "expiry_date": new_expiry_date,
-                "status": "Active"
-            }
-        )
-        sub.expiry_date = new_expiry_date
-        sub.status = "Active"
-        sub.save(update_fields=['expiry_date', 'status'])
-
-        log_admin_action(
-            actor=getattr(request.user, 'username', 'Super Admin'),
-            action_type="UPDATE",
-            domain="Subscription Management",
-            target_id=school.code,
-            description=f"Subscription renewed for {years} year(s) through {new_expiry_date}."
-        )
-
-        return JsonResponse({
-            "status": "success",
-            "school": school.name,
-            "expiry_date": new_expiry_date.strftime("%Y-%m-%d"),
-            "new_status": "Active"
-        })
-
-    return JsonResponse({"error": "SCHOOL_NOT_FOUND", "message": "Target school or subscription not found."}, status=404)
+    log_admin_action(
+        actor=request.user.username, action_type='UPDATE', domain='Subscription Management',
+        target_id=sub.subscription_id, description=f'Subscription renewed through {new_expiry_date}.',
+    )
+    return JsonResponse({
+        'status': 'success', 'school': sub.school.name, 'expiry_date': new_expiry_date.isoformat(),
+        'new_status': sub.status,
+    })
 
 
 

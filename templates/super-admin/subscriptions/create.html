@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="{% static 'css/animations.css' %}">
   <link rel="stylesheet" href="{% static 'css/responsive.css' %}">
 </head>
-<body data-role="super-admin" data-root="../../" data-route="super-admin/subscriptions/create.html" data-section="Subscriptions" data-page-title="Create / Assign Plan">
+<body data-role="super-admin" data-root="../../" data-route="super-admin/subscriptions/create.html" data-section="Subscriptions" data-page-title="{% if subscription %}Edit Subscription{% else %}Create / Assign Plan{% endif %}">
   <div class="app-shell">
     <aside class="app-sidebar" id="app-sidebar">
       {% include 'includes/sidebar_super_admin.html' %}
@@ -31,36 +31,34 @@
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3 pb-2 border-bottom border-s2d">
           <div class="d-flex align-items-center gap-2">
             <span class="d-inline-block" style="width:8px;height:8px;border-radius:50%;background:#4f46e5;"></span>
-            <span class="fw-semibold text-heading" style="font-size:0.92rem;">Create / Assign School Subscription</span>
+            <span class="fw-semibold text-heading" style="font-size:0.92rem;">{% if subscription %}Edit School Subscription{% else %}Create / Assign School Subscription{% endif %}</span>
           </div>
           <div class="d-flex align-items-center gap-2"><a href="overview.html" class="btn-s2d btn-s2d-secondary"><i data-lucide="arrow-left"></i><span>Subscriptions</span></a></div>
         </div>
         <div class="s2d-card"><div class="s2d-card-body">
-          <form method="POST" action="create.html" data-s2d-form data-warn-unsaved="true">
+          <form method="POST" data-s2d-form data-server-submit data-warn-unsaved="true">
             {% csrf_token %}
             <div class="s2d-form-section">
               <div class="form-section-meta"><h3>Contract Assignment</h3><p>Bind a campus tenant to a commercial licensing tier.</p></div>
               <div class="row g-3">
                 <div class="col-md-6 s2d-field"><label class="s2d-label">School Tenant <span class="req-star">*</span></label>
+                  {% if subscription %}
+                  <input class="s2d-input" value="{{ subscription.school.code }} · {{ subscription.school.name }}" readonly>
+                  {% else %}
                   <select name="school" class="s2d-select" required>
                     <option value="">Select school tenant...</option>
                     {% for s in schools %}
-                    <option value="{{ s.code }}">{{ s.code }} · {{ s.name }}</option>
-                    {% empty %}
-                    <option value="SCH-1001">SCH-1001 · Oakridge Residential Academy</option>
+                    <option value="{{ s.code }}"{% if selected_school.pk == s.pk %} selected{% endif %}>{{ s.code }} · {{ s.name }}</option>
                     {% endfor %}
                   </select>
+                  {% endif %}
                 </div>
-                <div class="col-md-6 s2d-field"><label class="s2d-label">Subscription Plan Tier <span class="req-star">*</span></label>
-                  <select name="planName" class="s2d-select" required>
-                    <option value="Enterprise Boarding Annual">Enterprise Boarding Annual (₹8,40,000)</option>
-                    <option value="Campus Growth Annual">Campus Growth Annual (₹5,90,000)</option>
-                    <option value="Standard Hostel Quarterly">Standard Hostel Quarterly (₹1,85,000)</option>
-                  </select>
+                <div class="col-md-6 s2d-field"><label for="{{ form.planName.id_for_label }}" class="s2d-label">Subscription Plan Tier <span class="req-star">*</span></label>
+                  {{ form.planName }}{{ form.planName.errors }}
                 </div>
-                <div class="col-md-4 s2d-field"><label class="s2d-label">Student Seat Limit <span class="req-star">*</span></label><input type="number" name="studentSeats" class="s2d-input" value="750" min="50" required></div>
-                <div class="col-md-4 s2d-field"><label class="s2d-label">Enrolled Kiosk Limit <span class="req-star">*</span></label><input type="number" name="deviceSeats" class="s2d-input" value="35" min="1" required></div>
-                <div class="col-md-4 s2d-field"><label class="s2d-label">Contract End Date <span class="req-star">*</span></label><input type="date" name="expiryDate" class="s2d-input" value="2027-08-15" required></div>
+                <div class="col-md-4 s2d-field"><label for="{{ form.studentSeats.id_for_label }}" class="s2d-label">Student Seat Limit <span class="req-star">*</span></label>{{ form.studentSeats }}{{ form.studentSeats.errors }}</div>
+                <div class="col-md-4 s2d-field"><label for="{{ form.deviceSeats.id_for_label }}" class="s2d-label">Enrolled Kiosk Limit <span class="req-star">*</span></label>{{ form.deviceSeats }}{{ form.deviceSeats.errors }}</div>
+                <div class="col-md-4 s2d-field"><label for="{{ form.expiryDate.id_for_label }}" class="s2d-label">Contract End Date <span class="req-star">*</span></label>{{ form.expiryDate }}{{ form.expiryDate.errors }}</div>
               </div>
             </div>
             <div class="form-actions-bar"><div class="ms-auto d-flex gap-2"><a href="overview.html" class="btn-s2d btn-s2d-secondary">Cancel</a><button type="submit" class="btn-s2d btn-s2d-primary"><i data-lucide="check"></i><span>Save Subscription</span></button></div></div>
