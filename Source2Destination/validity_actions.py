@@ -3,26 +3,41 @@
 import json
 from datetime import timedelta
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import Http404, JsonResponse
 from django.utils import timezone
 
 from .access import scoped_record
 from .calling_services import CallingDurationEngine, ValidityService
+from .input_validation import read_date, read_integer
 from .models import ValidityExtensionLog
 
 
 @transaction.atomic
-def extend_student_validity(request, eligible_students):
+def extend_student_validity(request, eligible_students, *, default_days=90):
     if request.method != 'POST':
         return JsonResponse({'error': 'POST_REQUIRED'}, status=405)
+    if request.content_type == 'application/json':
+        try:
+            data = json.loads(request.body)
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            return JsonResponse({'error': 'INVALID_EXTENSION_DAYS', 'message': 'Enter a valid extension.'}, status=400)
+    else:
+        data = request.POST
+
+    date_extension = 'validity_expiry' in data
     try:
-        data = json.loads(request.body) if request.content_type == 'application/json' else request.POST
-        days = int(data.get('days') or data.get('extension_days') or 90)
-    except (AttributeError, TypeError, ValueError):
-        return JsonResponse({'error': 'INVALID_EXTENSION_DAYS'}, status=400)
-    if not 1 <= days <= 365:
-        return JsonResponse({'error': 'INVALID_EXTENSION_DAYS'}, status=400)
+        if date_extension:
+            expiry = read_date(data['validity_expiry'], 'New expiry date', required=True)
+        else:
+            days = next((data[key] for key in ('days', 'extension_days', 'days_to_extend') if key in data), default_days)
+            days = read_integer(days, 'Extension duration (days)', 1, 365)
+    except ValidationError as exc:
+        error = 'INVALID_EXPIRY_DATE' if date_extension else 'INVALID_EXTENSION_DAYS'
+        return JsonResponse({'error': error, 'message': exc.messages[0]}, status=400)
     identifier = data.get('student_id') or data.get('student_code') or data.get('id')
     try:
         student = scoped_record(eligible_students.select_for_update(), identifier, 'code', 'calling_code')
@@ -30,7 +45,20 @@ def extend_student_validity(request, eligible_students):
         return JsonResponse({'error': 'STUDENT_NOT_FOUND'}, status=404)
 
     today = timezone.localdate(timezone=CallingDurationEngine._school_tz(student))
-    student.validity_expiry = max(student.validity_expiry or today, today) + timedelta(days=days)
+    base_date = max(student.validity_expiry or today, today)
+    if date_extension:
+        days = (expiry - base_date).days
+        if not 1 <= days <= 365:
+            return JsonResponse({
+                'error': 'INVALID_EXPIRY_DATE',
+                'message': 'Select an expiry date up to 365 days after the later of today and the current expiry.',
+            }, status=400)
+    else:
+        try:
+            expiry = base_date + timedelta(days=days)
+        except OverflowError:
+            return JsonResponse({'error': 'INVALID_EXPIRY_DATE', 'message': 'Expiry exceeds the valid date range.'}, status=400)
+    student.validity_expiry = expiry
     student.save(update_fields=['validity_expiry'])
     reason = str(data.get('reason') or f'Administrative {days}-day extension').strip()[:255]
     ValidityExtensionLog.objects.create(

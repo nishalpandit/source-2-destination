@@ -366,28 +366,23 @@ class ValidityService:
     @classmethod
     def bulk_extend(cls, school, days, reason, target_cohort="School Cohort"):
         """Extend validity for school students and record audit log."""
-        students = Student.objects.filter(school=school) if school else Student.objects.all()
-        today = timezone.now().date()
+        students = Student.objects.filter(school=school).select_related('school').select_for_update()
         updated_count = 0
 
         with transaction.atomic():
             for stu in students:
-                base_date = stu.validity_expiry if (stu.validity_expiry and stu.validity_expiry >= today) else today
+                today = timezone.localdate(timezone=CallingDurationEngine._school_tz(stu))
+                base_date = max(stu.validity_expiry or today, today)
                 stu.validity_expiry = base_date + timedelta(days=days)
-                if stu.status == 'Suspended':
-                    stu.status = 'Active'
-                if stu.code_status == 'Suspended':
-                    stu.code_status = 'Active'
-                stu.save(update_fields=['validity_expiry', 'status', 'code_status'])
+                stu.save(update_fields=['validity_expiry'])
                 updated_count += 1
 
-            if school:
-                ValidityExtensionLog.objects.create(
-                    school=school,
-                    target_type=target_cohort,
-                    days_extended=days,
-                    reason=reason
-                )
+            ValidityExtensionLog.objects.create(
+                school=school,
+                target_type=target_cohort,
+                days_extended=days,
+                reason=reason
+            )
 
         return updated_count
 
