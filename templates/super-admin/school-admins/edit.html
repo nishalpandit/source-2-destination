@@ -31,14 +31,14 @@
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3 pb-2 border-bottom border-s2d">
           <div class="d-flex align-items-center gap-2">
             <span class="d-inline-block" style="width:8px;height:8px;border-radius:50%;background:#4f46e5;"></span>
-            <span class="fw-semibold text-heading" style="font-size:0.92rem;">Edit <span data-bind-field="name">Dr. Arthur Pendelton</span></span>
+            <span class="fw-semibold text-heading" style="font-size:0.92rem;">Edit <span data-bind-field="name">{{ profile.name|default:'School Administrator' }}</span></span>
           </div>
-          <div class="d-flex align-items-center gap-2"><a href="details.html?id=ADM-201" class="btn-s2d btn-s2d-secondary"><i data-lucide="eye"></i><span>View Details</span></a></div>
+          <div class="d-flex align-items-center gap-2"><a href="details.html?id={{ profile.admin_id|default:'' }}" class="btn-s2d btn-s2d-secondary"><i data-lucide="eye"></i><span>View Details</span></a></div>
         </div>
         <div class="s2d-card"><div class="s2d-card-body">
-          <form method="POST" data-s2d-form data-warn-unsaved="true">
+          <form action="edit.html?id={{ profile.admin_id|default:'' }}" method="POST" data-s2d-form data-redirect="details.html?id={{ profile.admin_id|default:'' }}" data-warn-unsaved="true">
             {% csrf_token %}
-            <input type="hidden" name="id" value="{{ profile.admin_id|default:'ADM-201' }}">
+            <input type="hidden" name="id" value="{{ profile.admin_id|default:'' }}">
             <div class="s2d-form-section">
               <div class="form-section-meta"><h3>Profile &amp; Contact</h3><p>Verified identity details.</p></div>
               <div class="row g-3">

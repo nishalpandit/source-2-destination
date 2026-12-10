@@ -7,47 +7,36 @@ Verified against active database.
 
 
 1. Device Enrollment
-url: http://192.168.1.52:8000/api/device/enroll/
-method: POST
-headers: Content-Type: application/json
+An authorized Super Admin saves the kiosk in Device Fleet and issues its one-time
+enrollment token from the device details page. The token expires after 15 minutes.
+Existing devices must be enrolled with this flow before the updated API accepts them.
 
-Request:
-{
-  "device_id": "DEV-TEST-ENROLL-99",
-  "model_name": "Google Pixel 8",
-  "school_code": "SCH-1001",
-  "allowed_gender": "Male"
-}
+POST /api/device/enroll/
+Content-Type: application/json
 
-Response (200 OK):
-{
-  "status": "success",
-  "device_id": "DEV-TEST-ENROLL-99",
-  "name": "Google Pixel 8",
-  "allowed_gender": "Male"
-}
+{"device_id":"<staged ID>","school_code":"<assigned school>","enrollment_token":"<one-time token>"}
 
+Success returns HTTP 200 with status, device_id, school, device_token, name and
+allowed_gender. A missing, expired, or already used enrollment token returns 401.
+A different school code returns 403. This endpoint cannot create a device or move it
+to another school. Keep device_token in secure device storage and out of logs.
+Django enrollment does not configure Android Device Owner or MDM policy.
 
 2. Device Heartbeat
-url: http://192.168.1.52:8000/api/device/heartbeat/
-method: POST
-headers: Content-Type: application/json
+POST /api/device/heartbeat/
+Content-Type: application/json
+X-Device-Token: <device_token>
+{"device_id":"<enrolled ID>"}
 
-Request:
-{
-  "device_id": "8f3b2a1c0d9e4567"
-}
-
-Response :
-{
-  "status": "online"
-}
-
+Returns HTTP 200 {"status":"online"} for the authenticated device.
+Missing, incorrect or revoked credentials return HTTP 401. A device ID is not a
+credential. Blocking a device revokes its stored credential and active student
+sessions. After it is allowed to enroll again, issue a new enrollment token.
 
 3. Student Login
 url: http://192.168.1.52:8000/api/student/auth/
 method: POST
-headers: Content-Type: application/json
+headers: Content-Type: application/json, X-Device-Token: <device_token>
 
 Request:
 {
@@ -162,6 +151,7 @@ Response :
 
 POST /api/call/authorize/
 Authorization: Bearer <session_token from POST /api/student/auth/>
+X-Device-Token: <device_token>
 Content-Type: application/json
 
 {"student_code":"STU-123","device_id":"KIOSK-01","dialed_number":"+919812345678"}
@@ -221,17 +211,18 @@ Unconnected reservations close automatically on the next login attempt after sta
 8. Student call history
 GET /api/student/<student_code>/history/?limit=20
 Authorization: Bearer <current student session token>
+X-Device-Token: <device_token>
 
 Returns student_code and history (call_id, parent_id, date, time, call_duration,
 call_connected, call_end). The server writes history during signed settlement.
 
 Protected profile, contacts, schedule, validity, history, whitelist, and SOS endpoints
-also require the current student Bearer token. After authorization the token cannot be reused.
+also require the current student Bearer token together with X-Device-Token. After authorization the token cannot be reused.
 
 9. Kiosk Configuration
 url: http://192.168.1.52:8000/api/device/8f3b2a1c0d9e4567/config/
 method: GET
-headers: Accept: application/json
+headers: Accept: application/json, X-Device-Token: <device_token>
 
 Response :
 {
@@ -360,6 +351,8 @@ Response :
 url: http://192.168.1.52:8000/api/school/SCH-1001/call-data/?limit=10
 method: GET
 headers: Accept: application/json
+Authentication: administrator session with access to the specified school.
+Anonymous requests return 401. Out-of-scope schools return 404.
 
 Response :
 {

@@ -15,6 +15,7 @@ from django.template.loader import get_template
 from django.template import TemplateDoesNotExist
 from django.utils import timezone
 from django.contrib.auth.models import User
+from django.db import transaction
 from django.db.models import Sum, Count, Q, Avg, Min, Max
 from .models import (
     School, Franchise, Student, GlobalDurationRule, CampusDurationRule,
@@ -29,7 +30,9 @@ from .calling_services import (
 )
 
 
+from .validity_actions import extend_student_validity
 from .plan_forms import RechargePlanForm, SchoolCallingPolicyForm
+from .device_access import device_enabled, issue_enrollment_token, revoke_device_credentials
 
 
 def log_admin_action(actor="Super Admin", action_type="UPDATE", domain="General", target_id="", description="", ip="127.0.0.1"):
@@ -478,7 +481,7 @@ def calling_duration(request):
     if policy_post and policy_form.is_valid():
         policy_form.save()
         messages.success(request, 'School calling policy saved.')
-        return redirect(f'?school={policy_school.pk}')
+        return redirect(f'{request.path}?school={policy_school.pk}')
 
     if request.method == "POST" and not policy_post:
         rule.default_call_duration = int(request.POST.get('default_call', rule.default_call_duration))
@@ -538,6 +541,10 @@ def validity_rules(request):
         "rule": rule,
     }
     return render(request, 'super-admin/validity/rules.html', context)
+
+
+def validity_extend_student(request):
+    return extend_student_validity(request, Student.objects.all())
 
 
 def validity_overview(request):
@@ -1139,13 +1146,14 @@ def devices_list(request):
     return render(request, 'super-admin/devices/list.html', context)
 
 
+@transaction.atomic
 def device_register(request):
     """
     Super Admin: Provision, register, or reassign an Android Enterprise Kiosk.
     """
     schools = School.objects.all().order_by('name')
     device_id = request.GET.get('id', '') or request.POST.get('device_id', '')
-    device = KioskDevice.objects.filter(device_id=device_id).first() if device_id else None
+    device = get_object_or_404(KioskDevice.objects.select_for_update(), device_id=device_id) if device_id else None
 
     if request.method == 'POST':
         name = request.POST.get('deviceName', '').strip() or request.POST.get('name', '').strip()
@@ -1153,37 +1161,36 @@ def device_register(request):
         imei = request.POST.get('imei', '').strip()
         school_code = request.POST.get('school', '').strip()
         wing = request.POST.get('wingLocation', 'Main Hostel Wing').strip()
-        status = request.POST.get('status', 'Online').strip()
         raw_gender = (request.POST.get('allowed_gender') or 'All').strip().lower()
         allowed_gender = 'Male' if raw_gender == 'male' else ('Female' if raw_gender == 'female' else 'All')
 
-        school = School.objects.filter(Q(code=school_code) | Q(name__icontains=school_code)).first() or schools.first()
+        school = get_object_or_404(schools.filter(status='Active'), code=school_code)
 
         if device:
+            if school.pk != device.school_id:
+                revoke_device_credentials(device)
+                device.assigned_students.clear()
+                device.assigned_student = None
+                device.assigned_warden = None
+                device.assignment_type = 'Shared'
+                device.status = 'Offline'
+                device.kiosk_mode_locked = False
+                DeviceAssignment.objects.filter(device=device, status='Active').update(status='Released')
+            device.school = school
             device.name = name or device.name
             device.serial_number = serial or device.serial_number
             device.imei = imei or device.imei
-            if school:
-                device.school = school
             device.assigned_wing = wing
             device.allowed_gender = allowed_gender
-            device.status = 'Online' if status in ['Online', 'Active'] else 'Maintenance'
             device.save()
             action_type = "UPDATE"
         else:
-            new_id = f"DEV-{KioskDevice.objects.count() + 7701}"
+            new_id = f"DEV-{uuid.uuid4().hex[:12].upper()}"
             device = KioskDevice.objects.create(
-                device_id=new_id,
-                school=school,
-                name=name or f"Hostel Booth {new_id}",
-                serial_number=serial or f"SN-{new_id}",
-                imei=imei,
-                hostel_block=wing,
-                assigned_wing=wing,
-                assignment_type='Shared',
-                allowed_gender=allowed_gender,
-                status='Online',
-                kiosk_mode_locked=True
+                device_id=new_id, school=school, name=name or f"Hostel Booth {new_id}",
+                serial_number=serial, imei=imei, hostel_block=wing, assigned_wing=wing,
+                assignment_type='Shared', allowed_gender=allowed_gender, status='Offline',
+                kiosk_mode_locked=False,
             )
             action_type = "CREATE"
 
@@ -1194,7 +1201,7 @@ def device_register(request):
             target_id=device.device_id,
             description=f"Registered/Updated kiosk booth {device.name} at {device.school.name}"
         )
-        return redirect('/super-admin/devices/list.html')
+        return redirect(f'/super-admin/devices/details.html?id={device.device_id}')
 
     device_dict = {
         "id": device.device_id if device else "",
@@ -1218,9 +1225,7 @@ def device_details(request):
     Super Admin: Hardware Dossier & Live MDM Telemetry.
     """
     device_id = request.GET.get('id', '')
-    device = KioskDevice.objects.filter(device_id=device_id).select_related('school').first()
-    if not device:
-        device = KioskDevice.objects.first()
+    device = get_object_or_404(KioskDevice.objects.select_related('school'), device_id=device_id)
 
     device_dict = {
         "id": device.device_id if device else "DEV-7701",
@@ -1237,7 +1242,7 @@ def device_details(request):
     }
 
     recent_calls = CallRecord.objects.filter(
-        Q(device_id=device.name) | Q(device_id=device.device_id)
+        Q(device_id=device.name) | Q(device_id=device.device_id), school_id=device.school_id
     ).order_by('-start_time')[:10] if device else []
 
     context = {
@@ -1246,6 +1251,38 @@ def device_details(request):
         "recent_calls": recent_calls
     }
     return render(request, 'super-admin/devices/details.html', context)
+
+
+@transaction.atomic
+def device_admin_action(request):
+    if request.method != 'POST':
+        return JsonResponse({'error': 'POST_REQUIRED'}, status=405)
+    device = get_object_or_404(
+        KioskDevice.objects.select_for_update(), device_id=request.POST.get('device_id'),
+    )
+    action = request.POST.get('action')
+    if action == 'issue_enrollment':
+        if not device_enabled(device):
+            return HttpResponseBadRequest('Allow enrollment before issuing a token.')
+        token = issue_enrollment_token(device)
+        log_admin_action(request.user.username, 'UPDATE', 'KioskDevice', device.device_id,
+                         'Issued a one-time kiosk enrollment credential.')
+        response = render(request, 'super-admin/devices/enrollment.html', {'device': device, 'token': token})
+        response['Cache-Control'] = 'no-store'
+        response['Referrer-Policy'] = 'no-referrer'
+        return response
+    if action == 'block':
+        revoke_device_credentials(device)
+        device.status = 'Maintenance'
+    elif action == 'allow_enrollment' and device.status == 'Maintenance':
+        device.status = 'Offline'
+    else:
+        return HttpResponseBadRequest('Invalid device action.')
+
+    device.save(update_fields=['status'])
+    log_admin_action(request.user.username, 'UPDATE', 'KioskDevice', device.device_id,
+                     f'Changed kiosk status to {device.status}.')
+    return redirect(f'/super-admin/devices/details.html?id={device.device_id}')
 
 
 # --- Subscriptions & Payments ---
@@ -1300,7 +1337,7 @@ def subscription_create(request):
         device_seats = int(request.POST.get('deviceSeats', 35) or 35)
         expiry_date_str = request.POST.get('expiryDate', '').strip()
 
-        school = School.objects.filter(Q(code=school_code) | Q(name__icontains=school_code)).first() or schools.first()
+        school = get_object_or_404(schools, code=school_code)
 
         contract_value = 840000.00
         if "5,90,000" in plan_name or "Growth" in plan_name:
@@ -1313,7 +1350,7 @@ def subscription_create(request):
         except Exception:
             exp_date = timezone.now().date() + timedelta(days=365)
 
-        sub_id = f"SUB-{timezone.now().year}-{CampusSubscription.objects.count() + 101}"
+        sub_id = f"SUB-{timezone.now().year}-{uuid.uuid4().hex[:12].upper()}"
 
         sub = CampusSubscription.objects.create(
             subscription_id=sub_id,
@@ -1326,19 +1363,6 @@ def subscription_create(request):
             expiry_date=exp_date,
             auto_renew=True,
             status='Active'
-        )
-
-        # Generate financial transaction ledger entry
-        FinancialTransaction.objects.create(
-            transaction_id=f"TXN-{timezone.now().strftime('%Y%m%d')}-{FinancialTransaction.objects.count() + 101}",
-            school=school,
-            franchise=school.franchise,
-            category="Annual Subscription",
-            amount=contract_value,
-            payment_method="NEFT / RTGS",
-            gateway_reference=f"NEFT-SBIN-{sub_id}",
-            payer_name=f"{school.name} Bursar Desk",
-            status="Successful"
         )
 
         log_admin_action(
@@ -1557,12 +1581,27 @@ def settings_general(request):
         settings.support_email = request.POST.get('support_email', settings.support_email).strip()
         settings.save()
 
+        admin_name = (request.POST.get('admin_name') or '').strip()
+        admin_email = (request.POST.get('admin_email') or '').strip()
+        if getattr(request, 'user', None) and request.user.is_authenticated:
+            user_updates = []
+            if admin_name:
+                parts = admin_name.split(None, 1)
+                request.user.first_name = parts[0][:150]
+                request.user.last_name = parts[1][:150] if len(parts) > 1 else ''
+                user_updates.extend(['first_name', 'last_name'])
+            if admin_email:
+                request.user.email = admin_email
+                user_updates.append('email')
+            if user_updates:
+                request.user.save(update_fields=user_updates)
+
         log_admin_action(
-            actor="Super Admin",
+            actor=getattr(request.user, 'username', 'Super Admin'),
             action_type="UPDATE",
             domain="PlatformSettings",
             target_id="general",
-            description="Updated global platform identity and support email"
+            description="Updated global platform identity and operator settings"
         )
         return redirect('/super-admin/settings/general.html')
 
@@ -1571,24 +1610,31 @@ def settings_general(request):
 
 def settings_notifications(request):
     """
-    Super Admin: SMS Gateway Config & Notification Dispatch Matrix.
+    Super Admin: SMS Gateway Config & Notification Policy Settings.
     """
     settings = PlatformSetting.get_settings()
     if request.method == 'POST':
-        settings.sms_sender_id = request.POST.get('sms_sender_id', settings.sms_sender_id).strip()
-        settings.low_balance_threshold_minutes = int(request.POST.get('threshold', settings.low_balance_threshold_minutes) or 15)
+        settings.sms_sender_id = (request.POST.get('sms_sender_id') or settings.sms_sender_id).strip()[:32]
+        try:
+            settings.low_balance_threshold_minutes = max(1, int(request.POST.get('threshold') or settings.low_balance_threshold_minutes or 15))
+        except (TypeError, ValueError):
+            pass
         settings.save()
 
         log_admin_action(
-            actor="Super Admin",
+            actor=getattr(request.user, 'username', 'Super Admin'),
             action_type="UPDATE",
             domain="Notifications",
             target_id="sms-gateway",
-            description="Updated SMS Gateway dispatch templates and balance warning thresholds"
+            description=f"Updated SMS sender ID ({settings.sms_sender_id}) and low-balance warning ({settings.low_balance_threshold_minutes}m)"
         )
         return redirect('/super-admin/settings/notifications.html')
 
-    return render(request, 'super-admin/settings/notifications.html', {"settings": settings})
+    notification_logs = SystemAuditLog.objects.filter(target_domain="Notifications").order_by('-timestamp')[:25]
+    return render(request, 'super-admin/settings/notifications.html', {
+        "settings": settings,
+        "notification_logs": notification_logs,
+    })
 
 
 def settings_audit_logs(request):
@@ -1690,40 +1736,78 @@ def franchise_toggle_status(request):
     })
 
 
+@transaction.atomic
 def school_admin_toggle_status(request):
-    """Super Admin: Deactivate or activate school administrator accounts."""
-    if request.method != "POST":
+    """Change only the targeted school administrator profiles and their linked accounts."""
+    if request.method != 'POST':
         return JsonResponse({"error": "POST_REQUIRED"}, status=405)
     data = _parse_admin_post_data(request)
-    target_id = (data.get('admin_id') or data.get('id') or '').strip()
-    ids = data.get('ids') or []
-    target_status = (data.get('status') or 'Active').strip()
-    is_active = (target_status == 'Active')
+    status = data.get('status')
+    if status not in ('Active', 'Inactive', 'Deactivated'):
+        return JsonResponse({'error': 'INVALID_STATUS'}, status=400)
 
-    targets = [str(x).strip() for x in ids if str(x).strip()] if ids else ([target_id] if target_id else [])
-    profiles = SchoolAdminProfile.objects.filter(Q(id__in=[int(x) for x in targets if x.isdigit()]) | Q(school__code__in=targets))
-    for p in profiles:
-        p.status = 'Active' if is_active else 'Inactive'
-        p.save(update_fields=['status'])
-        if p.user:
-            p.user.is_active = is_active
-            p.user.save(update_fields=['is_active'])
+    values = data.get('ids')
+    if not isinstance(values, list):
+        values = [data.get('admin_id') or data.get('id')]
+    targets = {str(x).strip() for x in values if x is not None and str(x).strip()}
+    ids = {int(x) for x in targets if x.isascii() and x.isdecimal() and len(x) <= 18}
+    profiles = list(SchoolAdminProfile.objects.select_for_update().filter(
+        Q(admin_id__in=targets) | Q(pk__in=ids),
+    ))
+    if not targets or any(
+        not any(p.admin_id == target or str(p.pk) == target for p in profiles)
+        for target in targets
+    ):
+        return JsonResponse({'error': 'ADMINISTRATOR_NOT_FOUND'}, status=404)
+    if any(p.user_id and (p.user.is_superuser or p.user.is_staff) for p in profiles):
+        return JsonResponse({'error': 'PROTECTED_ACCOUNT'}, status=403)
 
-    users = User.objects.filter(Q(username__in=targets) | Q(email__in=targets) | Q(id__in=[int(x) for x in targets if x.isdigit()]))
-    users.update(is_active=is_active)
+    is_active = status == 'Active'
+    saved_status = 'Active' if is_active else 'Deactivated'
+    for profile in profiles:
+        profile.status = saved_status
+        profile.save(update_fields=['status'])
+        if profile.user_id:
+            User.objects.filter(pk=profile.user_id, is_superuser=False, is_staff=False).update(is_active=is_active)
+        log_admin_action(request.user.username, 'UPDATE', 'School Administrators', profile.admin_id,
+                         f'School administrator set to {saved_status}.')
+    if data.get('return_to_detail') and len(profiles) == 1:
+        return redirect(f'/super-admin/school-admins/details.html?id={profiles[0].admin_id}')
+    return JsonResponse({'status': 'success', 'new_status': saved_status, 'is_active': is_active, 'count': len(profiles)})
 
-    log_admin_action(
-        actor=getattr(request.user, 'username', 'Super Admin'),
-        action_type="UPDATE",
-        domain="School Administrators",
-        target_id=",".join(targets),
-        description=f"Admin account active state set to {is_active}."
-    )
-    return JsonResponse({
-        "status": "success",
-        "new_status": 'Active' if is_active else 'Inactive',
-        "is_active": is_active
-    })
+
+@transaction.atomic
+def device_toggle_status(request):
+    """Super Admin: Block or allow re-enrollment for kiosk devices across schools."""
+    if request.method != 'POST':
+        return JsonResponse({'error': 'POST_REQUIRED'}, status=405)
+    data = _parse_admin_post_data(request)
+    target = (data.get('status') or '').strip()
+    block_targets = {'Blocked', 'Suspended', 'Maintenance', 'Inactive'}
+    allow_targets = {'Active', 'Available', 'Online'}
+    if target not in block_targets and target not in allow_targets:
+        return JsonResponse({'error': 'INVALID_STATUS'}, status=400)
+    values = data.get('ids') if isinstance(data.get('ids'), list) else [data.get('device_id') or data.get('id')]
+    targets = [str(x).strip() for x in (values or []) if x is not None and str(x).strip()]
+    if not targets:
+        return JsonResponse({'error': 'DEVICE_NOT_FOUND'}, status=404)
+
+    qs = KioskDevice.objects.select_for_update().filter(device_id__in=targets)
+    devices = list(qs)
+    if len(devices) != len(set(targets)):
+        return JsonResponse({'error': 'DEVICE_NOT_FOUND'}, status=404)
+
+    for device in devices:
+        if target in block_targets:
+            revoke_device_credentials(device)
+            device.status = 'Maintenance'
+            device.save(update_fields=['status'])
+        elif device.status == 'Maintenance':
+            device.status = 'Offline'
+            device.save(update_fields=['status'])
+        log_admin_action(request.user.username, 'UPDATE', 'KioskDevice', device.device_id,
+                         f'Changed kiosk status via table toggle to {device.status}.')
+    return JsonResponse({'status': 'success', 'new_status': target, 'count': len(devices)})
 
 
 def subscription_renew(request):

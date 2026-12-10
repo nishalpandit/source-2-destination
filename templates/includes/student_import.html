@@ -1,0 +1,66 @@
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+  <h1 class="h3 mb-0">Import Students</h1>
+  <a class="btn-s2d btn-s2d-secondary" href="{% url sample_route %}">Download Sample CSV</a>
+</div>
+{% if import_error %}<div class="alert alert-danger" role="alert">{{ import_error }}</div>{% endif %}
+<div class="s2d-card mb-4">
+  <div class="s2d-card-body">
+    <form method="post" enctype="multipart/form-data">
+      {% csrf_token %}
+      <div class="row g-3 align-items-end">
+        {% if franchise %}
+          <div class="s2d-field col-md-5">
+            <label class="s2d-label" for="import-school">Default School</label>
+            <select id="import-school" name="school_id" class="s2d-select">
+              <option value="">Use the school code on each row</option>
+              {% for campus in import_schools %}
+                <option value="{{ campus.pk }}">{{ campus.name }} ({{ campus.code }})</option>
+              {% endfor %}
+            </select>
+          </div>
+        {% endif %}
+        <div class="s2d-field col-md-5">
+          <label class="s2d-label" for="import-file">Student Spreadsheet</label>
+          <input class="s2d-input" type="file" id="import-file" name="spreadsheet" accept=".xlsx,.csv" required>
+          <p class="mt-1 mb-0">Excel (.xlsx) or CSV, up to 2 MB and 1,000 students.</p>
+        </div>
+        <div class="col-md-auto"><button class="btn-s2d btn-s2d-primary" type="submit">Preview Import</button></div>
+      </div>
+    </form>
+  </div>
+</div>
+{% if import_draft %}
+  <div class="s2d-card">
+    <div class="s2d-card-header">
+      <h2 class="s2d-card-title">{% if import_draft.confirmed_at %}Import Results{% else %}Import Preview{% endif %}</h2>
+      {% if import_draft.errors %}
+        <a class="btn-s2d btn-s2d-secondary" href="?draft={{ import_draft.token }}&amp;errors=csv">Download Errors CSV</a>
+      {% endif %}
+    </div>
+    <div class="s2d-card-body">
+      <p>{{ import_draft.filename }} · {{ import_draft.total_rows }} rows · {{ import_draft.errors|length }} rejected</p>
+      {% if import_draft.confirmed_at %}
+        <p role="status" class="mb-0">{{ import_draft.imported_count }} students imported.</p>
+      {% elif import_draft.rows %}
+        <p>{{ import_draft.rows|length }} rows are ready. Only valid rows will be imported.</p>
+        <ul>
+          {% for record in import_draft.rows|slice:":5" %}
+            <li>Row {{ record.row }} · {{ record.name }} · {{ record.class_name }} / {{ record.section }}</li>
+          {% endfor %}
+        </ul>
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="draft" value="{{ import_draft.token }}">
+          <button class="btn-s2d btn-s2d-primary" type="submit" name="action" value="confirm">Import {{ import_draft.rows|length }} Students</button>
+        </form>
+      {% endif %}
+      {% if import_draft.errors %}
+        <ul class="mt-3 mb-0">
+          {% for item in import_draft.errors|slice:":10" %}
+            <li>Row {{ item.row }}: {{ item.reason }}</li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+    </div>
+  </div>
+{% endif %}

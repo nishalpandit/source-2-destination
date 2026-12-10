@@ -1,10 +1,10 @@
 import os
 import io
 import csv
-import random
 import json
 from datetime import date, timedelta
 from django.shortcuts import render, redirect
+from django.core.exceptions import PermissionDenied
 from django.http import Http404, HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.template.loader import get_template
 from django.template import TemplateDoesNotExist
@@ -24,39 +24,19 @@ from .calling_services import (
 
 
 from .plan_forms import SchoolCallingPolicyForm
+from .access import active_school_profile, scoped_record
+from .device_access import revoke_device_credentials
+from .student_import import student_import_page
+from .validity_actions import extend_student_validity
+from .student_codes import CallingCodeUnavailable, create_student_with_code, rotate_student_code
 
 
 def get_current_school(request):
-    """
-    Retrieve the active school for the current session.
-    Strictly isolated: Authenticated School Administrators are locked to their assigned school profile.
-    Superusers or unauthenticated demo requests can switch via query/session code.
-    """
-    if getattr(request, 'user', None) and request.user.is_authenticated and not request.user.is_superuser:
-        profile = SchoolAdminProfile.objects.filter(user=request.user).select_related('school').first()
-        if profile and profile.school:
-            return profile.school
-        if request.user.email:
-            school = School.objects.filter(admin_email__iexact=request.user.email).first()
-            if school:
-                return school
-        from django.core.exceptions import PermissionDenied
-        raise PermissionDenied('No school is assigned to this administrator.')
-
-    query_code = (request.GET.get('school_code') or '').strip()
-    if query_code:
-        school = School.objects.filter(code=query_code).first()
-        if school:
-            request.session['school_code'] = school.code
-            return school
-
-    session_code = request.session.get('school_code')
-    if session_code:
-        school = School.objects.filter(code=session_code).first()
-        if school:
-            return school
-
-    return School.objects.filter(code='SCH-1001').first() or School.objects.first()
+    """Resolve the active school from its administrator assignment."""
+    profile = active_school_profile(request.user)
+    if not profile:
+        raise PermissionDenied('An active school administrator profile is required.')
+    return profile.school
 
 
 # --- 1. PRIMARY CAMPUS DASHBOARD ---
@@ -306,16 +286,6 @@ def student_add(request):
 
         from uuid import uuid4
         code = "STU-" + uuid4().hex[:12].upper()
-        calling_code = (request.POST.get('studentCode') or '').strip()
-        if not calling_code:
-            for _ in range(50):
-                cand = str(random.randint(1000, 9999))
-                if not Student.objects.filter(calling_code=cand).exists():
-                    calling_code = cand
-                    break
-            if not calling_code:
-                calling_code = str(random.randint(10000, 99999))
-
         validity_expiry = request.POST.get('validity_expiry') or request.POST.get('validityExpiry')
         if not validity_expiry:
             validity_expiry = timezone.now().date() + timedelta(days=365)
@@ -327,28 +297,30 @@ def student_add(request):
         requested_daily = request.POST.get('dailyLimitMin') or (school.daily_duration_cap if school else 15)
         clamped_daily, _ = _clamp_student_daily_limit(school, class_name, requested_daily)
 
-        stu = Student.objects.create(
-            code=code,
-            calling_code=calling_code,
-            name=name,
-            gender=request.POST.get('gender', 'Male'),
-            date_of_birth=dob if dob else None,
-            school=school,
-            class_name=class_name,
-            section=request.POST.get('section', 'Section A'),
-            roll_number=request.POST.get('roll_number') or request.POST.get('rollNumber', ''),
-            hostel_wing=request.POST.get('hostelWing') or request.POST.get('hostel_wing', 'North Wing'),
-            guardian_name=request.POST.get('guardianName') or request.POST.get('guardian_name', 'Authorized Guardian'),
-            guardian_relation=request.POST.get('guardianRelation') or request.POST.get('guardian_relation', 'Father'),
-            primary_phone=request.POST.get('primaryPhone') or request.POST.get('primary_phone', ''),
-            secondary_phone=request.POST.get('secondaryPhone') or request.POST.get('secondary_phone', ''),
-            remaining_minutes=int(request.POST.get('remainingMinutes') or 120),
-            daily_limit_min=clamped_daily,
-            wallet_balance=float(request.POST.get('wallet_balance') or 0),
-            validity_expiry=validity_expiry,
-            pin=pin,
-            status=request.POST.get('status', 'Active')
-        )
+        try:
+            stu = create_student_with_code(
+                code=code,
+                name=name,
+                gender=request.POST.get('gender', 'Male'),
+                date_of_birth=dob if dob else None,
+                school=school,
+                class_name=class_name,
+                section=request.POST.get('section', 'Section A'),
+                roll_number=request.POST.get('roll_number') or request.POST.get('rollNumber', ''),
+                hostel_wing=request.POST.get('hostelWing') or request.POST.get('hostel_wing', 'North Wing'),
+                guardian_name=request.POST.get('guardianName') or request.POST.get('guardian_name', 'Authorized Guardian'),
+                guardian_relation=request.POST.get('guardianRelation') or request.POST.get('guardian_relation', 'Father'),
+                primary_phone=request.POST.get('primaryPhone') or request.POST.get('primary_phone', ''),
+                secondary_phone=request.POST.get('secondaryPhone') or request.POST.get('secondary_phone', ''),
+                remaining_minutes=int(request.POST.get('remainingMinutes') or 120),
+                daily_limit_min=clamped_daily,
+                wallet_balance=float(request.POST.get('wallet_balance') or 0),
+                validity_expiry=validity_expiry,
+                pin=pin,
+                status=request.POST.get('status', 'Active')
+            )
+        except CallingCodeUnavailable as exc:
+            return HttpResponse(str(exc), status=409)
 
         # Create linked KYC Guardian record
         Guardian.objects.create(
@@ -397,16 +369,11 @@ def student_add(request):
 def student_details(request):
     """School Admin: View 360 profile of student."""
     school = get_current_school(request)
-    student_id = request.GET.get('id')
-    stu = Student.objects.filter(
-        Q(code=student_id) | Q(id=student_id if str(student_id).isdigit() else 0)
-    ).select_related('school').first()
-    if not stu:
-        stu = Student.objects.filter(school=school).select_related('school').first() or Student.objects.select_related('school').first()
+    stu = scoped_record(Student.objects.filter(school=school).select_related('school'), request.GET.get('id'))
 
-    guardians = Guardian.objects.filter(student=stu) if stu else []
-    calls = CallRecord.objects.filter(student=stu).select_related('guardian', 'school').order_by('-start_time')[:20] if stu else []
-    recharges = StudentRecharge.objects.filter(student=stu).select_related('plan', 'school').order_by('-created_at')[:20] if stu else []
+    guardians = Guardian.objects.filter(student=stu, school=school)
+    calls = CallRecord.objects.filter(student=stu, school=school).select_related('guardian', 'school').order_by('-start_time')[:20] if stu else []
+    recharges = StudentRecharge.objects.filter(student=stu, school=school).select_related('plan', 'school').order_by('-created_at')[:20] if stu else []
 
     call_history_data = [
         {
@@ -444,7 +411,7 @@ def student_details(request):
         for r in recharges
     ]
 
-    assigned_device = KioskDevice.objects.filter(Q(assigned_student=stu) | Q(assigned_students=stu)).select_related('assigned_warden').first() if stu else None
+    assigned_device = KioskDevice.objects.filter(Q(assigned_student=stu) | Q(assigned_students=stu), school=school).select_related('assigned_warden').first() if stu else None
 
     context = {
         "student": stu,
@@ -462,15 +429,10 @@ def student_details(request):
 def student_export_csv(request):
     """School Admin: Download complete single-student dossier (profile, guardians, device, calls, recharges) as CSV."""
     school = get_current_school(request)
-    student_id = (request.GET.get('id') or '').strip()
-    stu = Student.objects.filter(
-        Q(code=student_id) | Q(calling_code=student_id) | Q(id=student_id if student_id.isdigit() else 0),
-        school=school
-    ).select_related('school').first()
-    if not stu:
-        stu = Student.objects.filter(school=school).select_related('school').first()
-    if not stu:
-        return HttpResponseBadRequest("Student not found.")
+    stu = scoped_record(
+        Student.objects.filter(school=school).select_related('school'),
+        request.GET.get('id'), 'code', 'calling_code',
+    )
 
     response = HttpResponse(content_type='text/csv')
     response['Content-Disposition'] = f'attachment; filename="student_{stu.code}_complete_data.csv"'
@@ -489,7 +451,7 @@ def student_export_csv(request):
     writer.writerow([])
 
     # 2. Assigned Device & Warden
-    dev = KioskDevice.objects.filter(Q(assigned_student=stu) | Q(assigned_students=stu)).select_related('assigned_warden').first()
+    dev = KioskDevice.objects.filter(Q(assigned_student=stu) | Q(assigned_students=stu), school=school).select_related('assigned_warden').first()
     writer.writerow(['SECTION', 'ASSIGNED DEVICE & SUPERVISING WARDEN'])
     writer.writerow(['Device ID', 'Device Name', 'Status', 'Supervising Warden', 'Warden Code', 'Hostel Block'])
     if dev:
@@ -513,18 +475,23 @@ def student_export_csv(request):
     # 4. Calling History
     writer.writerow(['SECTION', 'CALLING HISTORY'])
     writer.writerow(['Call ID', 'Date/Time', 'Recipient', 'Dialed Number', 'Duration (Sec)', 'Minutes Deducted', 'Status', 'Device'])
-    for c in CallRecord.objects.filter(student=stu).order_by('-start_time'):
+    for c in CallRecord.objects.filter(student=stu, school=school).select_related('guardian').order_by('-start_time'):
         writer.writerow([
             c.call_id,
             timezone.localtime(c.start_time).strftime("%Y-%m-%d %H:%M") if c.start_time else '',
-            c.recipient_name, c.dialed_number, c.duration_seconds, c.minutes_deducted, c.call_status, c.device_id
+            c.guardian.name if c.guardian else c.call_type,
+            c.destination_number,
+            c.duration_seconds,
+            c.minutes_deducted,
+            c.call_status,
+            c.device_id,
         ])
     writer.writerow([])
 
     # 5. Recharge History
     writer.writerow(['SECTION', 'RECHARGE HISTORY'])
     writer.writerow(['Recharge ID', 'Date/Time', 'Plan', 'Amount (INR)', 'Minutes Added', 'Validity Days Added', 'Payment Mode', 'Status'])
-    for r in StudentRecharge.objects.filter(student=stu).order_by('-created_at'):
+    for r in StudentRecharge.objects.filter(student=stu, school=school).order_by('-created_at'):
         writer.writerow([
             r.recharge_id,
             timezone.localtime(r.created_at).strftime("%Y-%m-%d %H:%M") if r.created_at else '',
@@ -536,10 +503,8 @@ def student_export_csv(request):
 
 def student_edit(request):
     """School Admin: Edit student calling profile and guardian whitelist."""
-    student_id = request.GET.get('id')
-    stu = Student.objects.filter(Q(code=student_id) | Q(id=student_id if str(student_id).isdigit() else 0)).select_related('school').first()
-    if not stu:
-        stu = Student.objects.first()
+    school = get_current_school(request)
+    stu = scoped_record(Student.objects.filter(school=school).select_related('school'), request.GET.get('id'))
 
     if request.method == "POST" and stu:
         stu.name = request.POST.get('name', stu.name).strip()
@@ -577,7 +542,7 @@ def student_edit(request):
         stu.save()
 
         # Keep linked Guardian contact numbers and name in sync
-        guardian = stu.guardian_contacts.first()
+        guardian = stu.guardian_contacts.filter(school=school).first()
         if guardian:
             guardian.name = stu.guardian_name
             guardian.father_phone = stu.primary_phone
@@ -618,127 +583,8 @@ def download_sample_csv(request):
 
 
 def bulk_upload_students(request):
-    """
-    School Admin: Bulk Student Excel/CSV Upload.
-    Validate excel records and import students.
-    """
     school = get_current_school(request)
-    upload_result = None
-
-    if request.method == "POST" and (request.FILES.get('spreadsheet') or request.FILES.get('file')):
-        uploaded_file = request.FILES.get('spreadsheet') or request.FILES.get('file')
-        filename = uploaded_file.name
-
-        try:
-            decoded_file = uploaded_file.read().decode('utf-8-sig')
-            reader = csv.DictReader(io.StringIO(decoded_file))
-
-            valid_rows = []
-            error_rows = []
-            row_idx = 1
-
-            for row in reader:
-                row_idx += 1
-                name = row.get('student_full_name') or row.get('Name') or ''
-                class_name = row.get('class_grade') or row.get('Class') or 'Grade 10'
-                section = row.get('section') or row.get('Section') or 'Section A'
-                phone = row.get('father_authorized_phone') or row.get('Primary Phone') or ''
-                guardian = row.get('guardian_name') or 'Parent / Guardian'
-                relation = row.get('relation') or 'Father'
-                gender = row.get('gender') or 'Male'
-                hostel = row.get('hostel_wing') or 'Boarding Wing'
-                minutes = int(row.get('allocated_minutes') or 120)
-
-                # field validation
-                if not name.strip():
-                    error_rows.append({"row": row_idx, "name": name, "reason": "Missing mandatory student name"})
-                    continue
-                if not phone.strip():
-                    error_rows.append({"row": row_idx, "name": name, "reason": "Missing mandatory authorized phone"})
-                    continue
-
-                # Duplicate detection check
-                if Student.objects.filter(school=school, name__iexact=name.strip(), primary_phone=phone.strip()).exists():
-                    error_rows.append({"row": row_idx, "name": name, "reason": f"Duplicate record: {name} with phone {phone} already exists"})
-                    continue
-
-                valid_rows.append({
-                    "name": name.strip(),
-                    "class_name": class_name.strip(),
-                    "section": section.strip(),
-                    "phone": phone.strip(),
-                    "guardian": guardian.strip(),
-                    "relation": relation.strip(),
-                    "gender": gender.strip(),
-                    "hostel": hostel.strip(),
-                    "minutes": minutes,
-                })
-
-            # Process valid rows atomically
-            with transaction.atomic():
-                imported_count = 0
-                for item in valid_rows:
-                    total_count = Student.objects.count() + imported_count + 1
-                    s_code = f"STU-{total_count + 4000}"
-                    c_code = ""
-                    for _ in range(50):
-                        cand = str(random.randint(1000, 9999))
-                        if not Student.objects.filter(calling_code=cand).exists():
-                            c_code = cand
-                            break
-                    if not c_code:
-                        c_code = str(random.randint(10000, 99999))
-
-                    stu = Student.objects.create(
-                        school=school,
-                        code=s_code,
-                        calling_code=c_code,
-                        name=item['name'],
-                        gender=item['gender'],
-                        class_name=item['class_name'],
-                        section=item['section'],
-                        hostel_wing=item['hostel'],
-                        guardian_name=item['guardian'],
-                        guardian_relation=item['relation'],
-                        primary_phone=item['phone'],
-                        remaining_minutes=item['minutes'],
-                        daily_limit_min=school.daily_duration_cap if school else 15,
-                        status='Active'
-                    )
-
-                    Guardian.objects.create(
-                        school=school,
-                        student=stu,
-                        code=f"GRD-{Guardian.objects.count() + 501}",
-                        name=item['guardian'],
-                        relation=item['relation'],
-                        father_phone=item['phone'],
-                        whitelist_status="Authorized (1 Number)",
-                        status='Active'
-                    )
-                    imported_count += 1
-
-            upload_result = {
-                "filename": filename,
-                "total_rows": row_idx - 1,
-                "imported_count": len(valid_rows),
-                "error_count": len(error_rows),
-                "errors": error_rows,
-            }
-        except Exception as e:
-            upload_result = {
-                "filename": filename,
-                "total_rows": 0,
-                "imported_count": 0,
-                "error_count": 1,
-                "errors": [{"row": 0, "name": "File", "reason": f"Failed to parse CSV: {str(e)}"}]
-            }
-
-    context = {
-        "school": school,
-        "upload_result": upload_result,
-    }
-    return render(request, 'school-admin/bulk-upload/index.html', context)
+    return student_import_page(request, 'school-admin', School.objects.filter(pk=school.pk), school=school)
 
 
 # --- 4. CLASS & SECTION MANAGEMENT ---
@@ -971,10 +817,7 @@ def guardian_add(request):
     school = get_current_school(request)
 
     if request.method == "POST":
-        student_id = request.POST.get('student_id')
-        student = Student.objects.filter(Q(code=student_id) | Q(id=student_id if str(student_id).isdigit() else 0)).first()
-        if not student:
-            student = Student.objects.filter(school=school).first()
+        student = scoped_record(Student.objects.filter(school=school), request.POST.get('student_id'))
 
         names = request.POST.getlist('guardian_name[]')
         relations = request.POST.getlist('guardian_relation[]')
@@ -1062,12 +905,10 @@ def guardian_add(request):
 def guardian_details(request):
     """School Admin: View guardian whitelist profile & verified contact details."""
     school = get_current_school(request)
-    guardian_id = request.GET.get('id')
-    guardian = Guardian.objects.filter(
-        Q(code=guardian_id) | Q(id=guardian_id if str(guardian_id).isdigit() else 0)
-    ).select_related('student', 'school').first()
-    if not guardian:
-        guardian = Guardian.objects.filter(school=school).select_related('student', 'school').first() or Guardian.objects.select_related('student', 'school').first()
+    guardian = scoped_record(
+        Guardian.objects.filter(school=school, student__school=school).select_related('student', 'school'),
+        request.GET.get('id'),
+    )
 
     calls_qs = CallRecord.objects.none()
     if guardian:
@@ -1075,7 +916,7 @@ def guardian_details(request):
         q_filter = Q(guardian=guardian)
         if phones:
             q_filter |= Q(destination_number__in=phones)
-        calls_qs = CallRecord.objects.filter(q_filter).select_related('student', 'guardian', 'school').order_by('-start_time')[:20]
+        calls_qs = CallRecord.objects.filter(q_filter, school=school, student__school=school).select_related('student', 'guardian', 'school').order_by('-start_time')[:20]
 
     call_history_data = [
         {
@@ -1106,10 +947,11 @@ def guardian_details(request):
 
 def guardian_edit(request):
     """School Admin: Modify authorized phone numbers or pause dialer authorization."""
-    guardian_id = request.GET.get('id')
-    guardian = Guardian.objects.filter(Q(code=guardian_id) | Q(id=guardian_id if str(guardian_id).isdigit() else 0)).select_related('student', 'school').first()
-    if not guardian:
-        guardian = Guardian.objects.first()
+    school = get_current_school(request)
+    guardian = scoped_record(
+        Guardian.objects.filter(school=school, student__school=school).select_related('student', 'school'),
+        request.GET.get('id'),
+    )
 
     if request.method == "POST" and guardian:
         guardian.name = request.POST.get('name', guardian.name).strip()
@@ -1148,6 +990,7 @@ def guardian_edit(request):
 
 
 # --- 6. STUDENT UNIQUE CODES & AUTHENTICATION ENGINE ---
+@transaction.atomic
 def student_codes(request):
     """
     School Admin: Unique Student Calling Codes Management.
@@ -1172,42 +1015,25 @@ def student_codes(request):
         pin_policy = data.get('pin_policy') or request.POST.get('pin_policy', 'Unique Code + 4-Digit Student PIN')
         action = data.get('action') or request.POST.get('action', 'issue')
 
-        student = Student.objects.filter(
-            Q(code=student_id) | Q(calling_code=student_id) | Q(id=student_id if str(student_id).isdigit() else 0),
-            school=school
-        ).first()
-
-        if student:
-            if action in ['suspend', 'suspend_code']:
-                student.code_status = 'Suspended'
-                student.save(update_fields=['code_status'])
-            elif action in ['activate', 'activate_code']:
-                student.code_status = 'Active'
-                student.save(update_fields=['code_status'])
-            else:
-                candidate_code = ""
-                for _ in range(50):
-                    cand = str(random.randint(1000, 9999))
-                    if not Student.objects.filter(calling_code=cand).exists():
-                        candidate_code = cand
-                        break
-                if not candidate_code:
-                    while True:
-                        cand = str(random.randint(10000, 99999))
-                        if not Student.objects.filter(calling_code=cand).exists():
-                            candidate_code = cand
-                            break
-
-                student.calling_code = candidate_code
-                student.pin_policy = pin_policy
-                student.code_status = 'Active'
-                student.code_issued_at = timezone.now()
-                student.save()
-                issued_info = {
-                    "student_name": student.name,
-                    "code": candidate_code,
-                    "pin_policy": pin_policy
-                }
+        student = scoped_record(Student.objects.select_for_update().filter(school=school),
+                                student_id, 'code', 'calling_code')
+        if action in ('suspend', 'suspend_code'):
+            student.code_status = 'Suspended'
+            student.active_session_token = None
+            student.session_started_at = None
+            student.session_device_id = ''
+            student.save(update_fields=['code_status', 'active_session_token', 'session_started_at', 'session_device_id'])
+        elif action in ('activate', 'activate_code'):
+            student.code_status = 'Active'
+            student.save(update_fields=['code_status'])
+        elif action in ('issue', 'rotate'):
+            try:
+                candidate_code = rotate_student_code(student, pin_policy)
+            except CallingCodeUnavailable as exc:
+                return JsonResponse({'error': 'NO_CALLING_CODES_AVAILABLE', 'message': str(exc)}, status=409)
+            issued_info = {'student_name': student.name, 'code': candidate_code, 'pin_policy': pin_policy}
+        else:
+            return JsonResponse({'error': 'INVALID_CODE_ACTION'}, status=400)
 
         is_ajax = (
             request.headers.get('x-requested-with') == 'XMLHttpRequest' or
@@ -1417,22 +1243,13 @@ def student_status(request):
 
 # --- 8. CALLING DURATION RULES & LIMITS ---
 @transaction.atomic
-def get_calling_policy_school(request):
-    from django.core.exceptions import PermissionDenied
-
-    profile = SchoolAdminProfile.objects.filter(user=request.user, status='Active').select_related('school').first()
-    if not profile:
-        raise PermissionDenied('An active school administrator profile is required.')
-    return profile.school
-
-
 def calling_duration(request):
     """Manage school calling frequency (Daily 5/10/15m vs Weekly 1x/2x), plan type (Validity vs Pay-Per-Minute), and class overrides."""
     from django import forms
     from django.contrib import messages
     from django.urls import reverse
 
-    school = get_calling_policy_school(request)
+    school = get_current_school(request)
     if request.method == 'POST':
         school = School.objects.select_for_update().get(pk=school.pk)
     global_rule = get_global_duration_rule()
@@ -1521,12 +1338,7 @@ def calling_schedules(request):
     from django.core.exceptions import PermissionDenied
     from django.contrib import messages
     from .schedule_forms import ScheduleRuleForm, schedule_context
-    profile = SchoolAdminProfile.objects.filter(user=request.user, status='Active').select_related('school').first()
-    school = profile.school if profile else None
-    if school is None and request.user.email:
-        school = School.objects.filter(admin_email__iexact=request.user.email).first()
-    if school is None:
-        raise PermissionDenied('No school is assigned to this administrator.')
+    school = get_current_school(request)
     rules = CallingScheduleRule.objects.filter(school=school)
     form = None
     error = ''
@@ -1637,7 +1449,7 @@ def validity_overview(request):
 # --- 11. RECHARGES MANAGEMENT & FINANCIAL LEDGER ---
 def recharges_overview(request):
     """School Admin: Recharge desk overview and history."""
-    school = get_calling_policy_school(request)
+    school = get_current_school(request)
     recharges_qs = StudentRecharge.objects.filter(school=school).select_related('student', 'plan').order_by('-created_at')
 
     recharges_data = [
@@ -1670,7 +1482,7 @@ def student_recharge(request):
     """School Admin: Apply Validity-Based Plan or Pay-Per-Minute top-up for a student."""
     from django.contrib import messages
 
-    school = get_calling_policy_school(request)
+    school = get_current_school(request)
     students = Student.objects.filter(school=school).order_by('name')
     plans = RechargePlan.objects.filter(
         Q(school=school) | Q(school__isnull=True), status='Active', plan_type=school.billing_plan_type,
@@ -1838,10 +1650,8 @@ def hostel_warden_add(request):
 
 def hostel_warden_edit(request):
     """Edit warden records."""
-    warden_id = request.GET.get('id')
-    warden = HostelWarden.objects.filter(Q(code=warden_id) | Q(id=warden_id if str(warden_id).isdigit() else 0)).first()
-    if not warden:
-        warden = HostelWarden.objects.first()
+    school = get_current_school(request)
+    warden = scoped_record(HostelWarden.objects.filter(school=school), request.GET.get('id'))
 
     if request.method == "POST" and warden:
         warden.name = request.POST.get('name', warden.name).strip()
@@ -1864,12 +1674,9 @@ def hostel_warden_edit(request):
 def hostel_warden_details(request):
     """View warden shift record and supervised kiosk devices."""
     school = get_current_school(request)
-    warden_id = request.GET.get('id')
-    warden = HostelWarden.objects.filter(
-        Q(code=warden_id) | Q(id=warden_id if str(warden_id).isdigit() else 0)
-    ).select_related('school').first()
-    if not warden:
-        warden = HostelWarden.objects.filter(school=school).select_related('school').first() or HostelWarden.objects.select_related('school').first()
+    warden = scoped_record(
+        HostelWarden.objects.filter(school=school).select_related('school'), request.GET.get('id')
+    )
 
     target_school = warden.school if warden else school
     devices_qs = KioskDevice.objects.filter(school=target_school, assigned_warden=warden).select_related('assigned_student') if (target_school and warden) else KioskDevice.objects.none()
@@ -1919,8 +1726,8 @@ def device_assignments_list(request):
 
     devices_data = []
     for d in devices:
-        multi_students = list(d.assigned_students.all())
-        if d.assigned_student and all(s.id != d.assigned_student_id for s in multi_students):
+        multi_students = [student for student in d.assigned_students.all() if student.school_id == school.pk]
+        if d.assigned_student and d.assigned_student.school_id == school.pk and all(s.id != d.assigned_student_id for s in multi_students):
             multi_students.append(d.assigned_student)
 
         gender_label = "Male Only" if d.allowed_gender == "Male" else ("Female Only" if d.allowed_gender == "Female" else "All Genders")
@@ -1950,10 +1757,10 @@ def device_assignments_list(request):
             "genderLabel": gender_label,
             "assignedMode": assigned_mode,
             "assignedCount": len(multi_students),
-            "enrollmentStatus": "Enrolled",
+            "enrollmentStatus": "Enrolled" if d.api_token_digest else "Enrollment Required",
             "onlineStatus": d.status,
             "lastHeartbeat": d.last_heartbeat.strftime("%H:%M Today") if d.last_heartbeat else "Just now",
-            "status": "Active" if (multi_students or d.allowed_gender != 'All' or d.assigned_warden) else "Available",
+            "status": "Blocked" if d.status == "Maintenance" else ("Active" if multi_students or d.allowed_gender != "All" or d.assigned_warden else "Available"),
             "assignedStudentId": multi_students[0].id if len(multi_students) == 1 else None,
             "assignedStudentIds": [s.id for s in multi_students],
             "assignedWardenId": d.assigned_warden.id if d.assigned_warden else None,
@@ -1974,6 +1781,7 @@ def device_assignments_list(request):
     return render(request, 'school-admin/device-assignments/list.html', context)
 
 
+@transaction.atomic
 def device_assign(request):
     """
     School Admin: Assign a device by Gender Service (Male Only / Female Only / All)
@@ -1981,7 +1789,7 @@ def device_assign(request):
     """
     school = get_current_school(request)
     devices = (
-        KioskDevice.objects.filter(Q(school=school) | Q(school__isnull=True))
+        KioskDevice.objects.filter(school=school)
         .prefetch_related('assigned_students')
         .select_related('assigned_student', 'assigned_warden')
         .order_by('name')
@@ -2010,10 +1818,7 @@ def device_assign(request):
 
     if request.method == "POST":
         device_id = (request.POST.get('device_id') or '').strip()
-        device = KioskDevice.objects.filter(
-            (Q(device_id=device_id) | (Q(id=int(device_id)) if str(device_id).isdigit() else Q())),
-            Q(school=school) | Q(school__isnull=True)
-        ).first()
+        device = scoped_record(KioskDevice.objects.select_for_update().filter(school=school), device_id, 'device_id')
 
         raw_gender = (request.POST.get('allowed_gender') or 'All').strip().lower()
         allowed_gender = 'Male' if raw_gender == 'male' else ('Female' if raw_gender == 'female' else 'All')
@@ -2034,6 +1839,8 @@ def device_assign(request):
 
         if not device:
             error = "Device is not enrolled in MDM or does not exist for this campus."
+        elif len(selected_students) != len(set(raw_student_ids)) or (warden_id and not warden):
+            error = 'Select active students and a warden assigned to this school.'
         elif device.status == 'Maintenance':
             error = "Device is in Maintenance status and cannot be assigned right now."
         elif allowed_gender in ('Male', 'Female'):
@@ -2059,7 +1866,10 @@ def device_assign(request):
             device.save(update_fields=['allowed_gender', 'assigned_student', 'assigned_warden', 'assigned_wing', 'assignment_type', 'hostel_block'])
             device.assigned_students.set(selected_students)
 
-            DeviceAssignment.objects.filter(device=device, status='Active').update(status='Released')
+            DeviceAssignment.objects.filter(school=school, device=device, status='Active').update(status='Released')
+            Student.objects.filter(session_device_id=device.device_id).update(
+                active_session_token=None, session_started_at=None, session_device_id='',
+            )
             if selected_students:
                 for stu in selected_students:
                     DeviceAssignment.objects.create(
@@ -2112,31 +1922,25 @@ def device_unassign(request):
     """
     School Admin: Release Device assignments & reset gender policy to All.
     """
+    if request.method != 'POST':
+        return JsonResponse({'error': 'POST_REQUIRED'}, status=405)
     school = get_current_school(request)
-    device_id = (request.POST.get('device_id') or request.GET.get('device_id') or '').strip()
-    if device_id and school:
-        device = KioskDevice.objects.filter(
-            (Q(device_id=device_id) | (Q(id=int(device_id)) if str(device_id).isdigit() else Q())),
-            school=school
-        ).first()
-        if device:
-            device.assigned_student = None
-            device.assigned_students.clear()
-            device.assigned_warden = None
-            device.assigned_wing = ""
-            device.allowed_gender = 'All'
-            device.assignment_type = 'Shared'
-            device.save(update_fields=['assigned_student', 'assigned_warden', 'assigned_wing', 'allowed_gender', 'assignment_type'])
-            DeviceAssignment.objects.filter(device=device, status='Active').update(status='Released')
-
-    is_ajax = (
-        request.headers.get('x-requested-with') == 'XMLHttpRequest'
-        or 'application/json' in request.headers.get('accept', '')
-        or request.content_type == 'application/json'
-    )
-    if is_ajax:
-        return JsonResponse({"status": "success", "message": "Device unassigned and reset to All Genders."})
-    return redirect('/school-admin/device-assignments/list.html?unassigned=1')
+    data = _parse_school_post_data(request)
+    with transaction.atomic():
+        device = scoped_record(KioskDevice.objects.select_for_update().filter(school=school),
+                               data.get('device_id'), 'device_id')
+        device.assigned_student = None
+        device.assigned_students.clear()
+        device.assigned_warden = None
+        device.assigned_wing = ''
+        device.allowed_gender = 'All'
+        device.assignment_type = 'Shared'
+        device.save(update_fields=['assigned_student', 'assigned_warden', 'assigned_wing', 'allowed_gender', 'assignment_type'])
+        DeviceAssignment.objects.filter(school=school, device=device, status='Active').update(status='Released')
+        Student.objects.filter(session_device_id=device.device_id).update(
+            active_session_token=None, session_started_at=None, session_device_id='',
+        )
+    return JsonResponse({'status': 'success'})
 
 
 # --- 15. STUDENT & CLASS REPORTS (REPORTING ENGINE & CSV EXPORTS) ---
@@ -2364,26 +2168,29 @@ def _parse_school_post_data(request):
 
 
 def device_toggle_status(request):
-    """School / Super Admin: Block/Unblock or change status for KioskDevice."""
-    if request.method != "POST":
-        return JsonResponse({"error": "POST_REQUIRED"}, status=405)
+    """Block or allow reenrollment for devices in the administrator's school."""
+    if request.method != 'POST':
+        return JsonResponse({'error': 'POST_REQUIRED'}, status=405)
     data = _parse_school_post_data(request)
-    device_id = (data.get('device_id') or data.get('id') or '').strip()
-    ids = data.get('ids') or []
-    target_status = (data.get('status') or 'Active').strip()
-
-    targets = [str(x).strip() for x in ids if str(x).strip()] if ids else ([device_id] if device_id else [])
-    qs = KioskDevice.objects.filter(Q(device_id__in=targets) | Q(id__in=[int(x) for x in targets if x.isdigit()]))
+    target = data.get('status')
+    if target not in ('Active', 'Blocked'):
+        return JsonResponse({'error': 'INVALID_STATUS'}, status=400)
     school = get_current_school(request)
-    if school and not getattr(request.user, 'is_superuser', False):
-        qs = qs.filter(school=school)
-
-    updated = qs.update(status=target_status)
-    return JsonResponse({
-        "status": "success",
-        "new_status": target_status,
-        "count": updated
-    })
+    values = data.get('ids') if isinstance(data.get('ids'), list) else [data.get('device_id') or data.get('id')]
+    if not values:
+        return JsonResponse({'error': 'DEVICE_NOT_FOUND'}, status=404)
+    with transaction.atomic():
+        qs = KioskDevice.objects.select_for_update().filter(school=school)
+        devices = {device.pk: device for device in (scoped_record(qs, item, 'device_id') for item in values)}
+        for device in devices.values():
+            if target == 'Blocked':
+                revoke_device_credentials(device)
+                device.status = 'Maintenance'
+                device.save(update_fields=['status'])
+            elif device.status == 'Maintenance':
+                device.status = 'Offline'
+                device.save(update_fields=['status'])
+    return JsonResponse({'status': 'success', 'new_status': target, 'count': len(devices)})
 
 
 def guardian_toggle_status(request):
@@ -2479,47 +2286,8 @@ def section_toggle_status(request):
 
 
 def validity_extend_student(request):
-    """School Admin & Super Admin: Live student validity extension by N days."""
-    if request.method != "POST":
-        return JsonResponse({"error": "POST_REQUIRED"}, status=405)
-    data = _parse_school_post_data(request)
-    student_id = (data.get('student_id') or data.get('student_code') or data.get('id') or '').strip()
-    days = int(data.get('days') or data.get('extension_days') or 90)
-    reason = (data.get('reason') or f"Administrative +{days}d extension").strip()
-
-    student = Student.objects.filter(
-        Q(code=student_id) | Q(calling_code=student_id) | Q(id=int(student_id) if student_id.isdigit() else 0)
-    ).first()
-    if not student:
-        return JsonResponse({"error": "STUDENT_NOT_FOUND", "message": f"Student '{student_id}' not found."}, status=404)
-
-    today = timezone.now().date()
-    base_date = student.validity_expiry if (student.validity_expiry and student.validity_expiry >= today) else today
-    new_expiry = base_date + timedelta(days=days)
-
-    student.validity_expiry = new_expiry
-    if student.status == 'Suspended':
-        student.status = 'Active'
-    if student.code_status == 'Suspended':
-        student.code_status = 'Active'
-    student.save(update_fields=['validity_expiry', 'status', 'code_status'])
-
-    ValidityExtensionLog.objects.create(
-        school=student.school,
-        target_type=f"Student {student.code}",
-        days_extended=days,
-        reason=reason
-    )
-
-    eval_res = ValidityService.evaluate(student)
-    return JsonResponse({
-        "status": "success",
-        "student_code": student.code,
-        "new_expiry": new_expiry.strftime("%Y-%m-%d"),
-        "validity_status": eval_res["status"],
-        "days_left": eval_res["days_left"],
-        "message": f"Extended validity through {new_expiry}."
-    })
+    school = get_current_school(request)
+    return extend_student_validity(request, Student.objects.filter(school=school))
 
 
 # --- 17. SUBPAGE FALLBACK RENDERER ---

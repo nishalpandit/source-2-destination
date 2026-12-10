@@ -3,6 +3,8 @@ from django.shortcuts import redirect
 from django.urls import reverse
 from django.contrib.auth import logout as auth_logout
 
+from .access import active_franchise, active_school_profile, headquarters_user
+
 
 def is_user_authorized_for_path(user, path):
     """
@@ -12,44 +14,14 @@ def is_user_authorized_for_path(user, path):
     - /school-admin/-> School Admin (school / SchoolAdminProfile) ONLY
     Returns True if user is authorized for the given path, False otherwise.
     """
-    if not user or not user.is_authenticated:
+    if not user or not user.is_authenticated or not user.is_active:
         return False
-
-    username = user.username.lower() if user.username else ''
-
     if path.startswith('/super-admin'):
-        return bool(user.is_superuser or user.is_staff or username == 'admin')
-
+        return headquarters_user(user)
     if path.startswith('/franchise'):
-        # Superuser and School admin are strictly forbidden from Franchise portal
-        if user.is_superuser or username == 'school' or hasattr(user, 'school_admin_profile'):
-            return False
-        if username == 'franchise' or hasattr(user, 'franchise_partner'):
-            return True
-        try:
-            from .models import Franchise
-            if Franchise.objects.filter(user=user).exists() or (user.email and Franchise.objects.filter(email__iexact=user.email).exists()):
-                return True
-        except Exception:
-            pass
-        return False
-
+        return not headquarters_user(user) and active_franchise(user) is not None
     if path.startswith('/school-admin'):
-        # Superuser and Franchise admin are strictly forbidden from School Admin portal
-        if user.is_superuser or username == 'franchise':
-            return False
-        if username == 'school':
-            return True
-        if hasattr(user, 'school_admin_profile'):
-            return True
-        try:
-            from .models import SchoolAdminProfile
-            if SchoolAdminProfile.objects.filter(user=user).exists():
-                return True
-        except Exception:
-            pass
-        return False
-
+        return not headquarters_user(user) and active_school_profile(user) is not None
     return True
 
 
@@ -118,4 +90,3 @@ class RoleAccessMiddleware:
             return redirect(f"/?next={path}")
 
         return self.get_response(request)
-

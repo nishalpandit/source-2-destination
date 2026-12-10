@@ -7,8 +7,11 @@ import os
 import io
 import csv
 import json
+import uuid
 from datetime import datetime, date, timedelta
 from django.shortcuts import render, redirect
+from django.core.exceptions import PermissionDenied
+from django.db import IntegrityError, transaction
 from django.http import Http404, HttpResponseBadRequest, HttpResponse, JsonResponse
 from django.template.loader import get_template
 from django.template import TemplateDoesNotExist
@@ -25,21 +28,17 @@ from .calling_services import (
 )
 
 
-def get_current_franchise(request):
-    """Retrieve the active franchise partner (defaults to FRN-101 North-East EduNet Partners)."""
-    if getattr(request, 'user', None) and request.user.is_authenticated:
-        if hasattr(request.user, 'franchise_partner') and request.user.franchise_partner:
-            return request.user.franchise_partner
-        fr = Franchise.objects.filter(user=request.user).first()
-        if not fr and request.user.email:
-            fr = Franchise.objects.filter(email__iexact=request.user.email).first()
-        if fr:
-            return fr
+from .validity_actions import extend_student_validity
+from .access import active_franchise, scoped_record
+from .student_import import student_import_page
+from .student_codes import CallingCodeUnavailable, create_student_with_code
 
-    code = request.GET.get('franchise_code') or request.session.get('franchise_code', 'FRN-101')
-    franchise = Franchise.objects.filter(code=code).first()
+
+def get_current_franchise(request):
+    """Resolve the active franchise from its account association."""
+    franchise = active_franchise(request.user)
     if not franchise:
-        franchise = Franchise.objects.first()
+        raise PermissionDenied('An active franchise assignment is required.')
     return franchise
 
 
@@ -140,7 +139,7 @@ def schools_list(request):
             "students": Student.objects.filter(school=s).count() or s.enrolled_students,
             "studentSeats": s.student_seats,
             "activeStudents": Student.objects.filter(school=s, status='Active').count() or s.active_students,
-            "callingMinutes": Student.objects.filter(school=s, status='Active').count() * 45,
+            "callingMinutes": s.call_records.aggregate(m=Sum('minutes_deducted'))['m'] or 0,
             "subscriptionPlan": s.subscription_plan,
             "subscriptionStatus": s.subscription_status,
             "status": s.status
@@ -178,74 +177,61 @@ def school_add(request):
         seats = int(request.POST.get('students') or request.POST.get('student_seats') or 400)
         daily_cap = int(request.POST.get('daily_duration_cap') or 15)
 
-        school = School.objects.create(
-            code=code,
-            name=name,
-            campus_type=request.POST.get('campus_type', 'Co-ed Residential Boarding'),
-            affiliation_board=request.POST.get('affiliation_board', 'CBSE'),
-            website=request.POST.get('website', ''),
-            city=city,
-            state=request.POST.get('state', 'Uttarakhand'),
-            postal_code=request.POST.get('postal_code', ''),
-            country=request.POST.get('country', 'India'),
-            address=request.POST.get('address', ''),
-            timezone=request.POST.get('timezone', 'Asia/Kolkata'),
-            hostel_blocks_count=int(request.POST.get('hostel_blocks_count') or 3),
-            franchise=franchise,
-            franchise_name_cache=franchise.name if franchise else '',
-            admin_name=request.POST.get('admin_name', 'Campus Administrator'),
-            admin_email=request.POST.get('adminEmail') or request.POST.get('admin_email') or 'admin@institution.edu',
-            admin_phone=request.POST.get('phone') or request.POST.get('admin_phone') or '',
-            secondary_contact_name=request.POST.get('secondary_contact_name', ''),
-            secondary_contact_email=request.POST.get('secondary_contact_email', ''),
-            secondary_contact_phone=request.POST.get('secondary_contact_phone', ''),
-            daily_duration_cap=daily_cap,
-            allowed_calling_days=request.POST.get('allowed_calling_days', 'All 7 Days'),
-            emergency_calling_allowed=True,
-            subscription_plan=request.POST.get('subscription_plan', 'Campus Growth Annual'),
-            billing_cycle=request.POST.get('billing_cycle', 'Annually'),
-            student_seats=seats,
-            enrolled_students=seats,
-            active_students=seats,
-            status='Active',
-            subscription_status="Active"
-        )
-
-        # Create or update School Administrator login credentials
-        admin_username = request.POST.get('username', '').strip()
-        admin_password = request.POST.get('password', '').strip() or '12345'
+        admin_username = request.POST.get('username', '').strip() or f"admin_{code.lower().replace('-', '_')}"
+        admin_password = request.POST.get('password', '').strip()
         admin_email = request.POST.get('adminEmail') or request.POST.get('admin_email') or f"admin@{code.lower()}.edu"
         admin_name = request.POST.get('admin_name', 'Campus Administrator').strip()
+        if not admin_password:
+            return HttpResponseBadRequest('Set a password for the new school administrator.')
+        if User.objects.filter(username__iexact=admin_username).exists():
+            return HttpResponseBadRequest('That username is already assigned. Choose a new username.')
 
-        if not admin_username:
-            admin_username = f"admin_{code.lower().replace('-', '_')}"
+        try:
+            with transaction.atomic():
+                school = School.objects.create(
+                    code=code,
+                    name=name,
+                    campus_type=request.POST.get('campus_type', 'Co-ed Residential Boarding'),
+                    affiliation_board=request.POST.get('affiliation_board', 'CBSE'),
+                    website=request.POST.get('website', ''),
+                    city=city,
+                    state=request.POST.get('state', 'Uttarakhand'),
+                    postal_code=request.POST.get('postal_code', ''),
+                    country=request.POST.get('country', 'India'),
+                    address=request.POST.get('address', ''),
+                    timezone=request.POST.get('timezone', 'Asia/Kolkata'),
+                    hostel_blocks_count=int(request.POST.get('hostel_blocks_count') or 3),
+                    franchise=franchise,
+                    franchise_name_cache=franchise.name if franchise else '',
+                    admin_name=request.POST.get('admin_name', 'Campus Administrator'),
+                    admin_email=request.POST.get('adminEmail') or request.POST.get('admin_email') or 'admin@institution.edu',
+                    admin_phone=request.POST.get('phone') or request.POST.get('admin_phone') or '',
+                    secondary_contact_name=request.POST.get('secondary_contact_name', ''),
+                    secondary_contact_email=request.POST.get('secondary_contact_email', ''),
+                    secondary_contact_phone=request.POST.get('secondary_contact_phone', ''),
+                    daily_duration_cap=daily_cap,
+                    allowed_calling_days=request.POST.get('allowed_calling_days', 'All 7 Days'),
+                    emergency_calling_allowed=True,
+                    subscription_plan=request.POST.get('subscription_plan', 'Campus Growth Annual'),
+                    billing_cycle=request.POST.get('billing_cycle', 'Annually'),
+                    student_seats=seats,
+                    enrolled_students=seats,
+                    active_students=seats,
+                    status='Active',
+                    subscription_status="Active"
+                )
 
-        admin_user = User.objects.filter(username__iexact=admin_username).first()
-        if not admin_user:
-            admin_user = User.objects.create_user(
-                username=admin_username,
-                email=admin_email,
-                password=admin_password,
-                first_name=admin_name
-            )
-        else:
-            admin_user.email = admin_email
-            if admin_password:
-                admin_user.set_password(admin_password)
-            admin_user.save()
-
-        SchoolAdminProfile.objects.update_or_create(
-            user=admin_user,
-            defaults={
-                "school": school,
-                "admin_id": f"ADM-{school.code}",
-                "name": admin_name,
-                "email": admin_email,
-                "phone": request.POST.get('phone') or request.POST.get('admin_phone') or '',
-                "designation": "Campus Principal / Administrator",
-                "status": "Active"
-            }
-        )
+                admin_user = User.objects.create_user(
+                    username=admin_username, email=admin_email, password=admin_password, first_name=admin_name,
+                )
+                SchoolAdminProfile.objects.create(
+                    user=admin_user, school=school, admin_id=f"ADM-{school.code}",
+                    name=admin_name, email=admin_email,
+                    phone=request.POST.get('phone') or request.POST.get('admin_phone') or '',
+                    status='Active',
+                )
+        except IntegrityError:
+            return HttpResponseBadRequest('School code or administrator username is already in use.')
 
         return redirect('/franchise/schools/list.html')
 
@@ -257,10 +243,8 @@ def school_add(request):
 
 def school_details(request):
     """Franchise: School detail 360 view."""
-    school_id = request.GET.get('id')
-    school = School.objects.filter(Q(code=school_id) | Q(id=school_id if str(school_id).isdigit() else 0)).first()
-    if not school:
-        school = School.objects.first()
+    franchise = get_current_franchise(request)
+    school = scoped_record(School.objects.filter(franchise=franchise), request.GET.get('id'))
 
     franchise = school.franchise if school else get_current_franchise(request)
     students_qs = Student.objects.filter(school=school).order_by('-id') if school else Student.objects.none()
@@ -316,10 +300,8 @@ def school_details(request):
 
 def school_edit(request):
     """Franchise: Edit assigned school information."""
-    school_id = request.GET.get('id')
-    school = School.objects.filter(Q(code=school_id) | Q(id=school_id if str(school_id).isdigit() else 0)).first()
-    if not school:
-        school = School.objects.first()
+    franchise = get_current_franchise(request)
+    school = scoped_record(School.objects.filter(franchise=franchise), request.GET.get('id'))
 
     if request.method == "POST" and school:
         school.name = request.POST.get('name', school.name).strip()
@@ -406,10 +388,10 @@ def students_list(request):
 
 def student_details(request):
     """Franchise: Student profile details view."""
-    student_id = request.GET.get('id')
-    stu = Student.objects.filter(Q(code=student_id) | Q(id=student_id if str(student_id).isdigit() else 0)).select_related('school').first()
-    if not stu:
-        stu = Student.objects.first()
+    franchise = get_current_franchise(request)
+    stu = scoped_record(
+        Student.objects.filter(school__franchise=franchise).select_related('school'), request.GET.get('id'),
+    )
 
     calls_qs = CallRecord.objects.filter(student=stu).select_related('guardian', 'school').order_by('-start_time') if stu else CallRecord.objects.none()
     call_records_data = [
@@ -442,10 +424,10 @@ def student_details(request):
 
 def student_edit(request):
     """Franchise: Edit student calling profile and guardian contact numbers."""
-    student_id = request.GET.get('id')
-    stu = Student.objects.filter(Q(code=student_id) | Q(id=student_id if str(student_id).isdigit() else 0)).select_related('school').first()
-    if not stu:
-        stu = Student.objects.first()
+    franchise = get_current_franchise(request)
+    stu = scoped_record(
+        Student.objects.filter(school__franchise=franchise).select_related('school'), request.GET.get('id'),
+    )
 
     if request.method == "POST" and stu:
         stu.name = request.POST.get('name', stu.name).strip()
@@ -487,21 +469,12 @@ def student_add(request):
 
     if request.method == "POST":
         school_code = request.POST.get('school')
-        school = School.objects.filter(code=school_code, franchise=franchise).first() or schools.first()
+        school = scoped_record(schools, school_code) if school_code else schools.first()
         name = request.POST.get('name', '').strip()
         if not name:
             return HttpResponseBadRequest("Student name is required.")
 
-        code = f"STU-{Student.objects.count() + 4001}"
-        calling_code = ""
-        for _ in range(50):
-            cand = str(random.randint(1000, 9999))
-            if not Student.objects.filter(calling_code=cand).exists():
-                calling_code = cand
-                break
-        if not calling_code:
-            calling_code = str(random.randint(10000, 99999))
-
+        code = f"STU-{uuid.uuid4().hex[:12].upper()}"
         dob = None
         if request.POST.get('date_of_birth'):
             try:
@@ -509,24 +482,26 @@ def student_add(request):
             except ValueError:
                 pass
 
-        Student.objects.create(
-            code=code,
-            calling_code=calling_code,
-            name=name,
-            gender=request.POST.get('gender', 'Male'),
-            school=school,
-            class_name=request.POST.get('className', 'Grade 10'),
-            section=request.POST.get('section', 'Section A'),
-            guardian_name=request.POST.get('guardianName') or request.POST.get('guardian_name') or 'Authorized Guardian',
-            primary_phone=request.POST.get('primaryPhone') or request.POST.get('primary_phone', ''),
-            secondary_phone=request.POST.get('secondaryPhone') or request.POST.get('secondary_phone', ''),
-            pin=request.POST.get('pin', '1234'),
-            date_of_birth=dob,
-            wallet_balance=float(request.POST.get('wallet_balance') or 0),
-            remaining_minutes=int(request.POST.get('remaining_minutes') or 120),
-            daily_limit_min=school.daily_duration_cap if school else 15,
-            status=request.POST.get('status', 'Active')
-        )
+        try:
+            create_student_with_code(
+                code=code,
+                name=name,
+                gender=request.POST.get('gender', 'Male'),
+                school=school,
+                class_name=request.POST.get('className', 'Grade 10'),
+                section=request.POST.get('section', 'Section A'),
+                guardian_name=request.POST.get('guardianName') or request.POST.get('guardian_name') or 'Authorized Guardian',
+                primary_phone=request.POST.get('primaryPhone') or request.POST.get('primary_phone', ''),
+                secondary_phone=request.POST.get('secondaryPhone') or request.POST.get('secondary_phone', ''),
+                pin=request.POST.get('pin', '1234'),
+                date_of_birth=dob,
+                wallet_balance=float(request.POST.get('wallet_balance') or 0),
+                remaining_minutes=int(request.POST.get('remaining_minutes') or 120),
+                daily_limit_min=school.daily_duration_cap if school else 15,
+                status=request.POST.get('status', 'Active')
+            )
+        except CallingCodeUnavailable as exc:
+            return HttpResponse(str(exc), status=409)
         return redirect('/franchise/students/list.html')
 
     context = {
@@ -544,6 +519,8 @@ def classes_list(request):
     if request.method == "POST":
         school_id = request.POST.get('school_id')
         school = School.objects.filter(Q(code=school_id) | Q(name__icontains=school_id), franchise=franchise).first()
+        if school_id and not school:
+            raise Http404('Assigned school not found.')
         if not school:
             school = schools.first()
 
@@ -634,7 +611,7 @@ def calling_duration(request):
     if request.method == 'POST' and form.is_valid():
         form.save()
         messages.success(request, 'School calling policy saved.')
-        return redirect(f'?school={school.pk}')
+        return redirect(f'{request.path}?school={school.pk}')
 
     return render(request, 'franchise/calling-duration/index.html', {
         'franchise': franchise, 'global_rule': global_rule,
@@ -683,6 +660,10 @@ def calling_schedules(request):
         **schedule_context(school, form, franchise=franchise if school is None else None),
     }
     return render(request, 'franchise/calling-schedules/index.html', context)
+
+
+def validity_extend_student(request):
+    return extend_student_validity(request, Student.objects.filter(school__franchise=get_current_franchise(request)))
 
 
 def validity_overview(request):
@@ -918,130 +899,9 @@ def call_history(request):
 
 
 def bulk_upload(request):
-    """Dynamic Franchise Multi-School Student Bulk CSV / Excel Upload."""
     franchise = get_current_franchise(request)
-    schools = School.objects.filter(franchise=franchise).order_by('name')
-    upload_result = None
-
-    if request.method == "POST" and (request.FILES.get('spreadsheet') or request.FILES.get('file')):
-        uploaded_file = request.FILES.get('spreadsheet') or request.FILES.get('file')
-        filename = uploaded_file.name
-        school_param = request.POST.get('school_id') or request.POST.get('school')
-        default_school = School.objects.filter(Q(code=school_param) | Q(name=school_param), franchise=franchise).first() or schools.first()
-
-        try:
-            decoded_file = uploaded_file.read().decode('utf-8-sig')
-            reader = csv.DictReader(io.StringIO(decoded_file))
-
-            valid_rows = []
-            error_rows = []
-            row_idx = 1
-
-            for row in reader:
-                row_idx += 1
-                name = (row.get('student_full_name') or row.get('Name') or row.get('student_name') or '').strip()
-                class_name = (row.get('class_grade') or row.get('Class') or 'Grade 10').strip()
-                section = (row.get('section') or row.get('Section') or 'Section A').strip()
-                phone = (row.get('father_authorized_phone') or row.get('Primary Phone') or row.get('primary_phone') or '').strip()
-                guardian = (row.get('guardian_name') or row.get('Guardian') or 'Authorized Guardian').strip()
-                gender = (row.get('gender') or 'Male').strip()
-                minutes = int(row.get('allocated_minutes') or 120)
-                pin = (row.get('pin') or '1234').strip()
-                dob_str = (row.get('date_of_birth') or '').strip()
-                dob = None
-                if dob_str:
-                    try:
-                        dob = datetime.strptime(dob_str, "%Y-%m-%d").date()
-                    except ValueError:
-                        pass
-
-                row_school_code = (row.get('school_code') or row.get('school') or '').strip()
-                target_school = default_school
-                if row_school_code:
-                    s_cand = School.objects.filter(Q(code=row_school_code) | Q(name__icontains=row_school_code), franchise=franchise).first()
-                    if s_cand:
-                        target_school = s_cand
-
-                if not target_school:
-                    error_rows.append({"row": row_idx, "name": name, "reason": "No valid assigned school selected or specified"})
-                    continue
-
-                if not name:
-                    error_rows.append({"row": row_idx, "name": name, "reason": "Missing mandatory student name"})
-                    continue
-                if not phone:
-                    error_rows.append({"row": row_idx, "name": name, "reason": "Missing mandatory authorized phone"})
-                    continue
-
-                if Student.objects.filter(school=target_school, primary_phone=phone).exists():
-                    error_rows.append({
-                        "row": row_idx,
-                        "name": name,
-                        "reason": f"Duplicate student phone '{phone}' already enrolled at {target_school.name}"
-                    })
-                    continue
-
-                new_count = Student.objects.count() + 1
-                calling_code = f"S2D-{target_school.code[:3] if target_school else 'SCH'}-{new_count + 8800}"
-                stu_code = f"STU-{new_count + 4000}"
-
-                Student.objects.create(
-                    code=stu_code,
-                    calling_code=calling_code,
-                    name=name,
-                    gender=gender,
-                    school=target_school,
-                    class_name=class_name,
-                    section=section,
-                    primary_phone=phone,
-                    guardian_name=guardian,
-                    pin=pin,
-                    date_of_birth=dob,
-                    remaining_minutes=minutes,
-                    daily_limit_min=target_school.daily_duration_cap if target_school else 15,
-                    status='Active'
-                )
-
-                valid_rows.append({
-                    "row": row_idx,
-                    "name": name,
-                    "class_name": f"{class_name} · {section}",
-                    "school": target_school.name,
-                    "phone": phone,
-                    "status": "Imported",
-                    "code": calling_code
-                })
-
-            upload_result = {
-                "filename": filename,
-                "total_processed": row_idx - 1,
-                "valid_count": len(valid_rows),
-                "error_count": len(error_rows),
-                "valid_rows": valid_rows,
-                "error_rows": error_rows,
-                "success": len(valid_rows) > 0,
-            }
-
-            if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.POST.get('format') == 'json':
-                return JsonResponse(upload_result)
-
-        except Exception as e:
-            upload_result = {
-                "filename": filename,
-                "error": f"Failed to parse spreadsheet: {str(e)}",
-                "valid_count": 0,
-                "error_count": 1,
-                "valid_rows": [],
-                "error_rows": [{"row": "-", "name": "-", "reason": str(e)}],
-                "success": False
-            }
-
-    context = {
-        "franchise": franchise,
-        "schools": schools,
-        "upload_result": upload_result,
-    }
-    return render(request, 'franchise/bulk-upload/index.html', context)
+    schools = School.objects.filter(franchise=franchise, status='Active').order_by('name')
+    return student_import_page(request, 'franchise', schools, franchise=franchise)
 
 
 def download_sample_csv(request):
@@ -1082,7 +942,7 @@ def reports_overview(request):
     for s in schools_qs:
         s_students = Student.objects.filter(school=s).count() or s.enrolled_students or s.student_seats or 0
         s_active = Student.objects.filter(school=s, status='Active').count() or s.active_students or 0
-        s_minutes = s.call_records.aggregate(m=Sum('minutes_deducted'))['m'] or (s_active * 45)
+        s_minutes = s.call_records.aggregate(m=Sum('minutes_deducted'))['m'] or 0
         total_minutes += s_minutes
         school_names.append(s.name[:18])
         school_students.append(s_students)
@@ -1159,7 +1019,7 @@ def export_reports_csv(request):
     for s in schools:
         s_students = Student.objects.filter(school=s).count() or s.enrolled_students or s.student_seats or 0
         s_active = Student.objects.filter(school=s, status='Active').count() or s.active_students or 0
-        s_minutes = s.call_records.aggregate(m=Sum('minutes_deducted'))['m'] or (s_active * 45)
+        s_minutes = s.call_records.aggregate(m=Sum('minutes_deducted'))['m'] or 0
         writer.writerow([
             s.code,
             s.name,

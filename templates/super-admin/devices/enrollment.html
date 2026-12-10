@@ -1,0 +1,25 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kiosk Enrollment</title>
+  <link rel="stylesheet" href="{% static 'vendor/bootstrap.min.css' %}">
+</head>
+<body class="bg-light">
+  <main class="container py-5">
+    <div class="card p-4 mx-auto" style="max-width: 44rem">
+      <h1 class="h4">Enroll {{ device.name }}</h1>
+      <dl>
+        <dt>Device ID</dt><dd>{{ device.device_id }}</dd>
+        <dt>School code</dt><dd>{{ device.school.code }}</dd>
+      </dl>
+      <label for="enrollment-token" class="form-label">One-time enrollment token</label>
+      <input id="enrollment-token" class="form-control font-monospace" value="{{ token }}" readonly>
+      <p class="mt-2">Enter this token on the managed kiosk within 15 minutes.</p>
+      <a href="{% url 'source2destination:super_admin_device_details' %}?id={{ device.device_id|urlencode }}">Return to device</a>
+    </div>
+  </main>
+</body>
+</html>

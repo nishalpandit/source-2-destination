@@ -13,7 +13,7 @@ from django.db.models import Q
 from .models import (
     School, Student, Guardian, GlobalDurationRule, CampusDurationRule,
     CallingScheduleRule, StudentScheduleException, GlobalValidityRule,
-    RechargePlan, StudentRecharge, ValidityExtensionLog,
+    RechargePlan, StudentRecharge, ValidityExtensionLog, FinancialTransaction,
     CallRecord, CallingSession, KioskDevice, PlatformSetting
 )
 
@@ -414,6 +414,20 @@ class RechargeService:
         student.save(update_fields=['wallet_balance', 'wallet_fraction', 'remaining_minutes'])
 
     @classmethod
+    def _record_verified_payment(cls, recharge):
+        if recharge.payment_reference:
+            FinancialTransaction.objects.get_or_create(
+                recharge=recharge,
+                defaults={
+                    'transaction_id': f'TXN-{recharge.recharge_id}',
+                    'school': recharge.school, 'franchise_id': recharge.school.franchise_id,
+                    'student': recharge.student, 'category': 'Student Recharge',
+                    'amount': recharge.amount, 'payment_method': recharge.payment_mode,
+                    'gateway_reference': recharge.payment_reference, 'status': 'Successful',
+                },
+            )
+
+    @classmethod
     @transaction.atomic
     def process_recharge(cls, student, plan=None, amount=None, validity_days=None, plan_type=None,
                          payment_mode="Campus Bursar Desk Ledger", voucher_ref="", payment_reference=None):
@@ -432,6 +446,7 @@ class RechargeService:
                 if (existing.student_id != student.pk or existing.plan_id != getattr(plan, 'pk', None)
                         or existing.amount != value):
                     raise ValueError('Payment reference is already linked to a different recharge.')
+                cls._record_verified_payment(existing)
                 return existing
         if billing_type != school.billing_plan_type:
             raise ValueError('The recharge type must match the school billing policy.')
@@ -467,7 +482,7 @@ class RechargeService:
             raise ValueError('Unsupported billing type.')
 
         recharge_id = f"RCG-{uuid.uuid4().hex.upper()}"
-        return StudentRecharge.objects.create(
+        recharge = StudentRecharge.objects.create(
             recharge_id=recharge_id, student=student, school=school, plan=plan, plan_type=billing_type,
             plan_name_cache=plan.name if plan else (
                 f'Validity Plan ({days} days)' if days else 'Pay-Per-Minute Top-Up'
@@ -476,6 +491,8 @@ class RechargeService:
             validity_days_added=days, payment_mode=payment_mode, voucher_ref=voucher_ref or recharge_id,
             payment_reference=payment_reference,
         )
+        cls._record_verified_payment(recharge)
+        return recharge
 
 
 def validity_deadline(student):
@@ -625,9 +642,10 @@ class CallSessionManager:
                 or student.session_started_at <= now - timedelta(minutes=15)):
             return {"authorized": False, "reason": "Session expired: sign in again."}
         device = KioskDevice.objects.filter(device_id=device_id, school_id=student.school_id).first()
-        if (not device or device.status == 'Maintenance'
-                or (device.assignment_type == 'Student' and device.assigned_student_id != student.pk)):
-            return {"authorized": False, "reason": "Session expired: device assignment changed."}
+        from .device_access import device_eligibility
+
+        if device_eligibility(device, student):
+            return {"authorized": False, "reason": "Session expired: device eligibility changed."}
         if cls.open_calls(student, now).exists():
             return {"authorized": False, "reason": "A call is already in progress."}
         if PlatformSetting.get_settings().maintenance_mode:
@@ -659,6 +677,18 @@ class CallSessionManager:
             "billing_plan_type": session.billing_type, "calling_frequency_type": student.school.calling_frequency_type,
         }
 
+    @staticmethod
+    def _check_pending_device(session):
+        from .device_access import device_eligibility
+
+        device = KioskDevice.objects.select_related('school').filter(device_id=session.device_id).first()
+        if (
+            not device or not device.api_token_digest or device.school_id != session.school_id
+            or session.student.status != 'Active' or session.student.code_status != 'Active'
+            or device_eligibility(device, session.student)
+        ):
+            raise ValueError('Device or account can no longer place this call.')
+
     @classmethod
     @transaction.atomic
     def prepare(cls, call_id, gateway_reference):
@@ -666,6 +696,7 @@ class CallSessionManager:
         now = timezone.now()
         if session.ended_at or session.connected_at or now >= session.start_by:
             raise ValueError('Call authorization has expired.')
+        cls._check_pending_device(session)
         if session.gateway_reference and session.gateway_reference != gateway_reference:
             raise ValueError('Call authorization was already claimed.')
         if not session.gateway_reference:
@@ -683,6 +714,7 @@ class CallSessionManager:
         if session.ended_at or (not session.connected_at and now >= session.start_by):
             raise ValueError('Call authorization has expired.')
         if not session.connected_at:
+            cls._check_pending_device(session)
             session.connected_at = now
             session.disconnect_at = min(session.policy_deadline, now + timedelta(seconds=session.allowed_seconds))
             session.save(update_fields=['connected_at', 'disconnect_at'])

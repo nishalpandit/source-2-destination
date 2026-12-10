@@ -5,34 +5,17 @@ from django.template.loader import get_template
 from django.template import TemplateDoesNotExist
 from django.contrib.auth import authenticate, login as auth_login, logout as auth_logout
 from django.contrib.auth.models import User
+from django.utils.http import url_has_allowed_host_and_scheme
 from .middleware import is_user_authorized_for_path
 
 
 def get_role_dashboard_url(user):
-    """
-    Determine default destination URL based on authenticated user's role:
-    1. Super Admin (is_superuser / staff / admin) -> /super-admin/dashboard.html
-    2. Franchise Admin (franchise) -> /franchise/dashboard.html
-    3. School Admin (school) -> /school-admin/dashboard.html
-    """
-    username = user.username.lower() if user and user.username else ''
-    if user.is_superuser or user.is_staff or username == 'admin':
-        return '/super-admin/dashboard.html'
-    elif username == 'franchise' or hasattr(user, 'franchise_partner'):
-        return '/franchise/dashboard.html'
-    elif username == 'school' or hasattr(user, 'school_admin_profile'):
-        return '/school-admin/dashboard.html'
-
-    try:
-        from .models import Franchise, SchoolAdminProfile
-        if Franchise.objects.filter(user=user).exists() or (user.email and Franchise.objects.filter(email__iexact=user.email).exists()):
-            return '/franchise/dashboard.html'
-        if SchoolAdminProfile.objects.filter(user=user).exists():
-            return '/school-admin/dashboard.html'
-    except Exception:
-        pass
-
-    return '/school-admin/dashboard.html'
+    """Return the first portal the authenticated account can access."""
+    for role in ('super-admin', 'franchise', 'school-admin'):
+        path = f'/{role}/dashboard.html'
+        if is_user_authorized_for_path(user, path):
+            return path
+    return None
 
 
 def login_view(request):
@@ -45,14 +28,19 @@ def login_view(request):
     # If user is already authenticated on GET, verify their authorization for next_url
     if request.user.is_authenticated and request.method == 'GET':
         next_url = request.GET.get('next')
-        if next_url and next_url.startswith('/') and not next_url.startswith('//') and next_url != '/':
+        if next_url and next_url.startswith('/') and next_url != '/' and url_has_allowed_host_and_scheme(
+            next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure(),
+        ):
             if is_user_authorized_for_path(request.user, next_url):
                 return redirect(next_url)
             else:
                 # Active session does not match requested portal — log out and force login
                 auth_logout(request)
         else:
-            return redirect(get_role_dashboard_url(request.user))
+            dashboard = get_role_dashboard_url(request.user)
+            if dashboard:
+                return redirect(dashboard)
+            auth_logout(request)
 
     error = None
     login_val = ''
@@ -78,17 +66,20 @@ def login_view(request):
                 if matching_user:
                     user = authenticate(request, username=matching_user.username, password=password)
 
-        if user is not None and user.is_active:
+        dashboard = get_role_dashboard_url(user)
+        if dashboard:
             auth_login(request, user)
 
             next_url = request.POST.get('next') or request.GET.get('next')
-            if next_url and next_url.startswith('/') and not next_url.startswith('//') and next_url != '/':
+            if next_url and next_url.startswith('/') and next_url != '/' and url_has_allowed_host_and_scheme(
+                next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure(),
+            ):
                 if is_user_authorized_for_path(user, next_url):
                     dest_url = next_url
                 else:
-                    dest_url = get_role_dashboard_url(user)
+                    dest_url = dashboard
             else:
-                dest_url = get_role_dashboard_url(user)
+                dest_url = dashboard
 
             is_ajax = (
                 request.headers.get('x-requested-with') == 'XMLHttpRequest' or
@@ -99,7 +90,7 @@ def login_view(request):
                 return JsonResponse({'success': True, 'redirect_url': dest_url})
             return redirect(dest_url)
         else:
-            error = "Invalid username or password. Please verify your credentials."
+            error = "This account has no active portal assignment." if user else "Invalid username or password."
             is_ajax = (
                 request.headers.get('x-requested-with') == 'XMLHttpRequest' or
                 'application/json' in request.headers.get('Accept', '') or

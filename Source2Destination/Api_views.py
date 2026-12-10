@@ -2,6 +2,7 @@
 API views for student mobile app and kiosk devices.
 """
 import os
+import secrets
 import hashlib
 import hmac
 import json
@@ -23,6 +24,10 @@ from .calling_services import (
     RechargeService, get_global_duration_rule, validity_deadline
 )
 
+from .access import accessible_schools
+from .device_access import device_eligibility, device_enabled, token_digest, token_matches
+from .student_codes import CallingCodeUnavailable, create_student_with_code
+
 
 def _parse_request_data(request):
     if request.content_type == 'application/json':
@@ -41,10 +46,23 @@ def _bearer(request):
 
 def _student_session_valid(request, student):
     token = _bearer(request)
-    return bool(token and student.active_session_token
-                and hmac.compare_digest(token, student.active_session_token)
-                and student.session_started_at
-                and student.session_started_at > timezone.now() - timedelta(minutes=15))
+    if not (token and student.active_session_token
+            and hmac.compare_digest(token.encode(), student.active_session_token.encode())
+            and student.status == 'Active' and student.code_status == 'Active'
+            and student.session_started_at and student.session_started_at > timezone.now() - timedelta(minutes=15)):
+        return False
+    device = _registered_device(request, student.session_device_id)
+    return device_eligibility(device, student) is None
+
+
+def _registered_device(request, device_id):
+    token = request.headers.get('X-Device-Token', '')
+    if not device_id or not token:
+        return None
+    device = KioskDevice.objects.select_related('school').filter(device_id=device_id).first()
+    if device_enabled(device) and token_matches(token, device.api_token_digest):
+        return device
+    return None
 
 
 def _signed_event(request, setting):
@@ -71,113 +89,60 @@ def api_status(request):
  
 
 @csrf_exempt
+@transaction.atomic
 def device_enroll(request):
-    """Register kiosk hardware or update last seen timestamp."""
-    if request.method != "POST":
-        return JsonResponse({"error": "METHOD_NOT_ALLOWED", "message": "POST required for device enrollment."}, status=405)
-
+    """Exchange a staged, one-time credential for a device API token."""
+    if request.method != 'POST':
+        return JsonResponse({"error": "METHOD_NOT_ALLOWED"}, status=405)
     data = _parse_request_data(request)
-    device_id = (data.get('device_id') or '').strip()
-    if not device_id:
-        return JsonResponse({"error": "MISSING_DEVICE_ID", "message": "Hardware device_id is required."}, status=400)
+    device_id = str(data.get('device_id') or '').strip()
+    device = KioskDevice.objects.select_for_update().filter(device_id=device_id).first() if device_id else None
+    token = data.get('enrollment_token')
+    now = timezone.now()
+    if (
+        not device_enabled(device) or not device.enrollment_expires_at
+        or device.enrollment_expires_at <= now or not token_matches(token, device.enrollment_token_digest)
+    ):
+        return JsonResponse({"error": "INVALID_ENROLLMENT"}, status=401)
+    claimed_school = str(data.get('school_code') or '').strip()
+    if claimed_school and claimed_school.casefold() != device.school.code.casefold():
+        return JsonResponse({"error": "CAMPUS_MISMATCH"}, status=403)
 
-    school_code = (data.get('school_code') or '').strip()
-    school = None
-    if school_code:
-        school = School.objects.filter(code__iexact=school_code).first()
-        if not school:
-            return JsonResponse({
-                "error": "SCHOOL_NOT_FOUND",
-                "message": f"Campus with code '{school_code}' not found. Please verify the school_code assigned to this device."
-            }, status=404)
-    else:
-        # Fall back to single campus ONLY if exactly 1 school exists in the database
-        if School.objects.count() == 1:
-            school = School.objects.first()
-        elif School.objects.count() == 0:
-            school, _ = School.objects.get_or_create(
-                code='SCH-1001',
-                defaults={
-                    "name": "Doon Valley Residential Academy",
-                    "city": "Dehradun",
-                    "admin_name": "Campus Administrator",
-                    "admin_email": "admin@doonvalley.edu.in",
-                    "status": "Active",
-                }
-            )
-        else:
-            return JsonResponse({
-                "error": "MISSING_SCHOOL_CODE",
-                "message": "Multiple campuses exist on this platform. Please provide 'school_code' in the enrollment payload to bind this device to your specific school."
-            }, status=400)
-
-    model_name = (data.get('model_name') or data.get('name') or "Android Kiosk Phone").strip()
-    serial_number = (data.get('serial_number') or '').strip()
-    imei = (data.get('imei') or '').strip()
-    mac_address = (data.get('mac_address') or '').strip()
-    raw_gender = (data.get('allowed_gender') or 'All').strip().lower()
-    allowed_gender = 'Male' if raw_gender == 'male' else ('Female' if raw_gender == 'female' else 'All')
-
-    device, created = KioskDevice.objects.get_or_create(
-        device_id=device_id,
-        defaults={
-            "school": school,
-            "name": model_name,
-            "serial_number": serial_number,
-            "imei": imei,
-            "mac_address": mac_address,
-            "kiosk_mode_locked": True,
-            "status": "Online",
-            "assignment_type": "Shared",
-            "allowed_gender": allowed_gender,
-            "last_heartbeat": timezone.now(),
-        }
+    # A compare-and-set also protects the one-time exchange on SQLite.
+    api_token = secrets.token_urlsafe(32)
+    updated = KioskDevice.objects.filter(
+        pk=device.pk, enrollment_token_digest=device.enrollment_token_digest, school_id=device.school_id,
+    ).exclude(status='Maintenance').update(
+        api_token_digest=token_digest(api_token), enrollment_token_digest='', enrollment_expires_at=None,
+        last_heartbeat=now, status='Online',
     )
-
-    if not created:
-        device.school = school
-        device.name = model_name
-        if serial_number:
-            device.serial_number = serial_number
-        if imei:
-            device.imei = imei
-        if mac_address:
-            device.mac_address = mac_address
-        if data.get('allowed_gender'):
-            device.allowed_gender = allowed_gender
-        device.status = "Online"
-        device.last_heartbeat = timezone.now()
-        device.save(update_fields=['school', 'name', 'serial_number', 'imei', 'mac_address', 'allowed_gender', 'status', 'last_heartbeat'])
-
-    return JsonResponse({
-        "status": "success",
-        "device_id": device.device_id,
-        "name": device.name,
-        "allowed_gender": device.allowed_gender,
-        "device": {
-            "device_id": device.device_id,
-            "name": device.name,
-            "allowed_gender": device.allowed_gender,
-        }
-    }, status=201 if created else 200)
+    if not updated:
+        return JsonResponse({"error": "INVALID_ENROLLMENT"}, status=401)
+    Student.objects.filter(session_device_id=device.device_id).update(
+        active_session_token=None, session_device_id='', session_started_at=None,
+    )
+    response = JsonResponse({
+        "status": "success", "device_id": device.device_id, "school": device.school.code,
+        "device_token": api_token, "name": device.name, "allowed_gender": device.allowed_gender,
+    })
+    response['Cache-Control'] = 'no-store'
+    return response
 
 
 @csrf_exempt
 def device_heartbeat(request):
-    """Keep-alive ping from kiosk devices."""
-    data = _parse_request_data(request)
-    device_id = (data.get('device_id') or '').strip()
-
-    if device_id:
-        device = KioskDevice.objects.filter(device_id=device_id).first()
-        if device:
-            device.last_heartbeat = timezone.now()
-            device.status = 'Online'
-            device.save(update_fields=['last_heartbeat', 'status'])
-
-    return JsonResponse({
-        "status": "online"
-    })
+    """Refresh telemetry for the authenticated kiosk."""
+    if request.method != 'POST':
+        return JsonResponse({"error": "METHOD_NOT_ALLOWED"}, status=405)
+    device = _registered_device(request, str(_parse_request_data(request).get('device_id') or '').strip())
+    if not device:
+        return JsonResponse({"error": "INVALID_DEVICE_CREDENTIAL"}, status=401)
+    updated = KioskDevice.objects.filter(pk=device.pk, api_token_digest=device.api_token_digest).exclude(
+        status='Maintenance',
+    ).update(last_heartbeat=timezone.now(), status='Online')
+    if not updated:
+        return JsonResponse({"error": "INVALID_DEVICE_CREDENTIAL"}, status=401)
+    return JsonResponse({"status": "online"})
 
 
 @csrf_exempt
@@ -195,15 +160,10 @@ def student_auth(request):
     if not device_id:
         return JsonResponse({"error": "MISSING_DEVICE_ID", "message": "device_id is required."}, status=400)
 
-    # check if device is registered
-    device = KioskDevice.objects.filter(device_id=device_id).select_related('school', 'assigned_student').first()
+    device = _registered_device(request, device_id)
     if not device:
-        return JsonResponse({
-            "error": "DEVICE_NOT_ENROLLED",
-            "message": "This device is not enrolled in the campus system."
-        }, status=404)
+        return JsonResponse({"error": "INVALID_DEVICE_CREDENTIAL"}, status=401)
 
-    # resolve student if device is assigned to a specific student
     if not student_code:
         return JsonResponse({"error": "MISSING_STUDENT_CODE", "message": "student_code is required."}, status=400)
 
@@ -218,30 +178,10 @@ def student_auth(request):
             "message": f"Student code {student_code} does not exist at {device.school.name}."
         }, status=401)
 
-    # Enforce gender-by-service policy on the device
-    device_gender = (device.allowed_gender or 'All').strip()
-    student_gender = (student.gender or '').strip()
-    if device_gender in ('Male', 'Female') and student_gender.lower() != device_gender.lower():
-        return JsonResponse({
-            "error": "GENDER_MISMATCH",
-            "allowed_gender": device_gender,
-            "student_gender": student_gender,
-            "message": f"Access denied: This device is restricted to {device_gender} students only. {student_gender or 'Other'} students cannot log in on this device."
-        }, status=403)
-
-    # Enforce multi-student (or legacy single-student) whitelist if specific students were bound to this device
-    assigned_ids = set(device.assigned_students.values_list('id', flat=True))
-    if device.assigned_student_id:
-        assigned_ids.add(device.assigned_student_id)
-    if assigned_ids and student.id not in assigned_ids:
-        return JsonResponse({
-            "error": "HARDWARE_MISMATCH",
-            "message": f"Student {student.name} ({student.code}) is not assigned to device {device.device_id}. Login rejected."
-        }, status=403)
-
     student = Student.objects.select_for_update().select_related('school').get(pk=student.pk)
-    if student.school_id != device.school_id or device.status == 'Maintenance':
-        return JsonResponse({"error": "DEVICE_NOT_AVAILABLE"}, status=403)
+    eligibility = device_eligibility(device, student)
+    if eligibility:
+        return JsonResponse({"error": eligibility}, status=403)
 
     if student.pin and not hmac.compare_digest(student.pin.encode(), pin.encode()):
         return JsonResponse({
@@ -665,11 +605,14 @@ def call_authorize(request):
         return JsonResponse({"error": "CALL_CONTROLLER_UNAVAILABLE"}, status=503)
 
     data = _parse_request_data(request)
+    device_id = str(data.get('device_id') or '').strip()
+    if not _registered_device(request, device_id):
+        return JsonResponse({"authorized": False, "error": "INVALID_DEVICE_CREDENTIAL"}, status=401)
     try:
         result = CallSessionManager.initiate_session(
             str(data.get('student_code') or '').strip(),
             str(data.get('dialed_number') or data.get('phone') or '').strip(),
-            device_id=str(data.get('device_id') or '').strip(),
+            device_id=device_id,
             session_token=_bearer(request) or str(data.get('session_token') or '').strip(),
         )
     except IntegrityError:
@@ -770,11 +713,12 @@ def call_terminate(request):
 
 def device_config(request, device_id):
     """Fetch device config, calling schedule, and duration settings."""
-    device = KioskDevice.objects.filter(device_id=device_id).select_related('school', 'assigned_student').first()
+    if request.method != 'GET':
+        return JsonResponse({"error": "METHOD_NOT_ALLOWED"}, status=405)
+    device = _registered_device(request, device_id)
     if not device:
-        return JsonResponse({"error": "DEVICE_NOT_FOUND", "message": f"Device '{device_id}' not registered."}, status=404)
-
-    student = device.assigned_student
+        return JsonResponse({"error": "INVALID_DEVICE_CREDENTIAL"}, status=401)
+    student = device.assigned_student if device.assigned_student_id and device.assigned_student.school_id == device.school_id else None
     school = device.school
 
     limits = CallingDurationEngine.resolve_limits(student) if student else {
@@ -783,7 +727,8 @@ def device_config(request, device_id):
     }
 
     schedules = CallingScheduleRule.objects.filter(
-        Q(school=school) | Q(school__isnull=True),
+        Q(school=school) | Q(school__isnull=True, franchise__isnull=True)
+        | Q(school__isnull=True, franchise_id=school.franchise_id),
         is_active=True
     ).order_by('start_time')
     schedule_data = [
@@ -800,9 +745,9 @@ def device_config(request, device_id):
     warden = HostelWarden.objects.filter(school=school, status='On Duty').first()
     emergency_number = warden.phone if warden else (student.primary_phone if student else "+91 98101 23481")
 
-    assigned_codes = list(device.assigned_students.values_list('code', flat=True))
-    if device.assigned_student and device.assigned_student.code not in assigned_codes:
-        assigned_codes.append(device.assigned_student.code)
+    assigned_codes = list(device.assigned_students.filter(school=school).values_list('code', flat=True))
+    if student and student.code not in assigned_codes:
+        assigned_codes.append(student.code)
 
     return JsonResponse({
         "device_id": device.device_id,
@@ -881,21 +826,24 @@ def student_bulk_sync(request, school_code):
                 student.save()
                 updated_count += 1
             else:
-                student = Student.objects.create(
-                    code=code,
-                    calling_code=f"S2D-{school.code[:3]}-{code[-4:]}",
-                    name=name,
-                    school=school,
-                    class_name=class_name,
-                    section=section,
-                    guardian_name=guardian_name,
-                    guardian_relation=guardian_rel,
-                    primary_phone=primary_phone or "+91 98000 00000",
-                    pin=pin,
-                    remaining_minutes=minutes,
-                    status="Active",
-                    validity_expiry=timezone.now().date() + timedelta(days=90)
-                )
+                try:
+                    student = create_student_with_code(
+                        code=code,
+                        name=name,
+                        school=school,
+                        class_name=class_name,
+                        section=section,
+                        guardian_name=guardian_name,
+                        guardian_relation=guardian_rel,
+                        primary_phone=primary_phone or "+91 98000 00000",
+                        pin=pin,
+                        remaining_minutes=minutes,
+                        status="Active",
+                        validity_expiry=timezone.now().date() + timedelta(days=90)
+                    )
+                except CallingCodeUnavailable as exc:
+                    errors.append(f"Row {idx}: {exc}")
+                    continue
                 created_count += 1
 
             if primary_phone:
@@ -1021,11 +969,15 @@ def student_emergency_sos(request):
 
 def school_call_data(request, school_code):
     """Return call logs and summary statistics for a school."""
-    school = School.objects.filter(code=school_code).first()
+    if request.method != 'GET':
+        return JsonResponse({"error": "METHOD_NOT_ALLOWED"}, status=405)
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "AUTHENTICATION_REQUIRED"}, status=401)
+    school = accessible_schools(request.user).filter(code=school_code).first()
     if not school:
-        return JsonResponse({"error": "SCHOOL_NOT_FOUND", "message": f"School '{school_code}' not found."}, status=404)
+        return JsonResponse({"error": "SCHOOL_NOT_FOUND"}, status=404)
 
-    qs = CallRecord.objects.filter(school=school).select_related('student')
+    qs = CallRecord.objects.filter(school=school, student__school=school).select_related('student')
 
     student_code = request.GET.get('student_code')
     if student_code:
@@ -1047,7 +999,7 @@ def school_call_data(request, school_code):
     total_minutes = qs.aggregate(Sum('minutes_deducted'))['minutes_deducted__sum'] or 0
 
     try:
-        limit = min(int(request.GET.get('limit', 50)), 200)
+        limit = min(max(int(request.GET.get('limit', 50)), 1), 200)
     except ValueError:
         limit = 50
 

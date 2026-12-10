@@ -49,7 +49,9 @@
       confirmMsg: (next) => `Setting administrator state to "${next}" will toggle their login privileges in the authentication system.`
     },
     device: {
-      url: '/school-admin/devices/status/',
+      url: (typeof window !== 'undefined' && window.location && window.location.pathname.startsWith('/super-admin/'))
+        ? '/super-admin/devices/status/'
+        : '/school-admin/devices/status/',
       idKey: 'device_id',
       label: 'Calling Booth / Terminal',
       confirmMsg: (next) => `Setting booth status to "${next}" will immediately enforce device lock/access in the database.`
@@ -132,24 +134,33 @@
           },
           body: JSON.stringify(payload)
         });
-        const resJson = await res.json();
+        let resJson = {};
+        try {
+          resJson = await res.json();
+        } catch (_) {}
+        if (!res.ok || resJson.status === 'error') {
+          throw new Error(resJson.message || resJson.error || `Request failed (${res.status})`);
+        }
         row.status = nextStatus;
         if (refreshFn) refreshFn();
         window.S2DNotify.show({
           title: `Status: ${nextStatus}`,
-          description: `${row.name || row.studentName || recId} is now ${nextStatus} in database.`,
+          description: resJson.message || `${row.name || row.studentName || recId} is now ${nextStatus} in database.`,
           type: 'success'
         });
       } catch (err) {
-        row.status = nextStatus;
-        if (refreshFn) refreshFn();
         window.S2DNotify.show({
-          title: `Status Updated to ${nextStatus}`,
-          description: `${recId || 'Record'} marked ${nextStatus}.`,
-          type: 'success'
+          title: 'Status Update Failed',
+          description: err.message || `Could not update ${recId || 'record'} to ${nextStatus}.`,
+          type: 'danger'
         });
       }
     }
+  }
+
+  function getFilterOptions(rows, key, fallback = []) {
+    const vals = Array.from(new Set((rows || []).map((r) => r && r[key]).filter(Boolean)));
+    return vals.length ? vals : fallback;
   }
 
   function openCallInspector(row) {
@@ -307,8 +318,8 @@
         data: D.students,
         searchPlaceholder: 'Search student, code, or school...',
         filters: [
-          { key: 'validityStatus', label: 'Validity', options: ['Active', 'Expiring', 'Expired'] },
-          { key: 'school', label: 'School', options: ['Doon Valley Residential Academy', 'Mayo International Boarding School', 'Scindia Residential Campus', 'Bishop Cotton Boys School & Hostel', 'Sahyadri International Residential School'] }
+          { key: 'validityStatus', label: 'Validity', options: getFilterOptions(D.students, 'validityStatus', ['Active', 'Expiring', 'Expired']) },
+          { key: 'school', label: 'School', options: getFilterOptions(D.students, 'school') }
         ],
         dateFilterKey: 'validityExpiry',
         exportFilename: 'student-validity-records.csv',
@@ -333,7 +344,9 @@
               });
               if (ok) {
                 try {
-                  const res = await fetch('/school-admin/validity/extend-student/', {
+                  const portal = document.body.dataset.role;
+                  if (!['super-admin', 'school-admin', 'franchise'].includes(portal)) throw new Error('Invalid portal.');
+                  const res = await fetch('/' + portal + '/validity/extend-student/', {
                     method: 'POST',
                     headers: {
                       'Content-Type': 'application/json',
@@ -347,21 +360,17 @@
                     })
                   });
                   const json = await res.json();
-                  if (json.status === 'success') {
+                  if (res.ok && json.status === 'success') {
                     row.validityExpiry = json.new_expiry;
                     row.validityStatus = json.validity_status;
-                    row.status = 'Active';
                     refresh();
-                    window.S2DNotify.show({ title: 'Validity Extended', description: `${row.name} extended through ${json.new_expiry} in database.`, type: 'success' });
+                    window.S2DNotify.show({ title: 'Validity Extended', description: json.message, type: 'success' });
                     return;
                   }
                 } catch (err) {
                   console.warn('Validity extension request:', err);
                 }
-                row.validityStatus = 'Active';
-                row.status = 'Active';
-                refresh();
-                window.S2DNotify.show({ title: 'Validity Extended', description: `${row.name} validity extension requested.`, type: 'success' });
+                window.S2DNotify.show({ title: 'Validity was not extended', type: 'error' });
               }
             }
           }
@@ -372,8 +381,8 @@
         data: D.recharges,
         searchPlaceholder: 'Search recharge ID, student, plan, or school...',
         filters: [
-          { key: 'status', label: 'Status', options: ['Successful', 'Pending', 'Failed'] },
-          { key: 'planName', label: 'Plan', options: ['Starter Monthly Pack', 'Standard Term Calling Pack', 'Full Academic Year Pack', 'Senior Scholar Extended Pack'] }
+          { key: 'status', label: 'Status', options: getFilterOptions(D.recharges, 'status', ['Successful', 'Pending', 'Failed']) },
+          { key: 'planName', label: 'Plan', options: getFilterOptions(D.recharges, 'planName') }
         ],
         dateFilterKey: 'date',
         exportFilename: 'recharge-history.csv',
@@ -410,8 +419,8 @@
         data: D.callHistory,
         searchPlaceholder: 'Search student, guardian number, school, or call ID...',
         filters: [
-          { key: 'school', label: 'School', options: ['Doon Valley Residential Academy', 'Mayo International Boarding School', 'Scindia Residential Campus', 'Bishop Cotton Boys School & Hostel', 'Sahyadri International Residential School'] },
-          { key: 'status', label: 'Call Status', options: ['Completed', 'Missed', 'Restricted'] }
+          { key: 'school', label: 'School', options: getFilterOptions(D.callHistory, 'school') },
+          { key: 'status', label: 'Call Status', options: getFilterOptions(D.callHistory, 'status', ['Completed', 'Busy', 'No Answer', 'Restricted Schedule', 'Insufficient Credits', 'Unauthorized Number']) }
         ],
         dateFilterKey: 'dateOnly',
         exportFilename: 'call-history-logs.csv',
@@ -534,7 +543,7 @@
           { label: 'Device Telemetry', icon: 'cpu', href: `${href('super-admin/devices/details.html')}?id=${r.id}` },
           { label: 'Reassign Campus', icon: 'arrow-left-right', href: `${href('super-admin/devices/register.html')}?id=${r.id}` },
           { divider: true },
-          { label: r.status === 'Blocked' ? 'Unblock Terminal' : 'Block Terminal', icon: 'shield-ban', danger: r.status !== 'Blocked', onClick: (row, refresh) => toggleRecordStatus(row, refresh, 'device', 'Active', 'Blocked') }
+          { label: 'Manage Enrollment or Block', icon: 'shield', href: href('super-admin/devices/details.html') + '?id=' + encodeURIComponent(r.id) }
         ]
       }),
 
@@ -583,13 +592,14 @@
       'fr-students-table': () => {
         const urlParams = new URLSearchParams(window.location.search);
         const schoolCode = urlParams.get('id') || '';
+        const frStudents = (D.students || []).filter((s) => !schoolCode || s.schoolId === schoolCode);
         return {
-          data: D.students.filter((s) => s.franchiseId === 'FRN-101' && (!schoolCode || s.schoolId === schoolCode)),
+          data: frStudents,
           searchPlaceholder: 'Search student name, calling code, or guardian...',
           filters: [
-            { key: 'school', label: 'Assigned School', options: ['Doon Valley Residential Academy', 'Mayo International Boarding School', 'Scindia Residential Campus'] },
-            { key: 'className', label: 'Class', options: ['Grade 7', 'Grade 8', 'Grade 9', 'Grade 10', 'Grade 11', 'Grade 12'] },
-            { key: 'status', label: 'Status', options: ['Active', 'Inactive'] }
+            { key: 'school', label: 'Assigned School', options: getFilterOptions(D.students, 'school') },
+            { key: 'className', label: 'Class', options: getFilterOptions(frStudents, 'className') },
+            { key: 'status', label: 'Status', options: getFilterOptions(frStudents, 'status', ['Active', 'Inactive', 'Suspended']) }
           ],
           exportFilename: 'franchise-students.csv',
           columns: [
@@ -845,7 +855,31 @@
         ],
         rowActions: (r) => [
           { label: 'Configure Gender & Students', icon: 'link', href: `${href('school-admin/device-assignments/assign.html')}?device=${r.id}` },
-          ...(r.isAssigned ? [{ label: 'Reset / Release Assignment', icon: 'unlink', href: `${href('school-admin/device-assignments/unassign/')}?device_id=${r.id}`, danger: true }] : []),
+          ...(r.isAssigned ? [{
+            label: 'Reset / Release Assignment', icon: 'unlink', danger: true,
+            onClick: async (row) => {
+              const confirmed = await window.S2DModal.confirm({
+                title: 'Release Device Assignment?', recordLabel: row.id,
+                message: 'Current student and warden assignments will be cleared.',
+                confirmLabel: 'Release Assignment'
+              });
+              if (!confirmed) return;
+              try {
+                const response = await fetch('/school-admin/device-assignments/unassign/', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCsrfToken() },
+                  body: JSON.stringify({ device_id: row.id })
+                });
+                if (response.ok && (await response.json()).status === 'success') {
+                  window.location.reload();
+                  return;
+                }
+              } catch (error) {
+                console.warn('Release device assignment:', error);
+              }
+              window.S2DNotify.show({ title: 'Assignment was not released', type: 'error' });
+            }
+          }] : []),
           { divider: true },
           { label: r.status === 'Blocked' ? 'Unblock Terminal' : 'Block Terminal', icon: 'shield-ban', danger: r.status !== 'Blocked', onClick: (row, refresh) => toggleRecordStatus(row, refresh, 'device', 'Active', 'Blocked') }
         ]

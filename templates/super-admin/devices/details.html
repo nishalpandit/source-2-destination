@@ -31,20 +31,29 @@
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3 pb-2 border-bottom border-s2d">
           <div class="d-flex align-items-center gap-2">
             <span class="d-inline-block" style="width:8px;height:8px;border-radius:50%;background:#4f46e5;"></span>
-            <span class="fw-semibold text-heading" style="font-size:0.92rem;">North Hall Booth 1</span>
+            <span class="fw-semibold text-heading" style="font-size:0.92rem;">{{ device.name }}</span>
           </div>
-          <div class="d-flex align-items-center gap-2"><button type="button" class="btn-s2d btn-s2d-danger-outline" data-demo-action="Block Terminal Access" data-record-label="DEV-7701 · North Hall Booth 1" data-confirm-prompt="Blocking this device queues an immediate session revocation flag for the Android calling client via backend MDM."><i data-lucide="shield-ban"></i><span>Block Device</span></button></div>
+          <form method="post" action="{% url 'source2destination:super_admin_device_action' %}" class="d-flex align-items-center gap-2">
+            {% csrf_token %}
+            <input type="hidden" name="device_id" value="{{ device.device_id }}">
+            {% if device.status == 'Maintenance' %}
+              <button class="btn-s2d btn-s2d-secondary" name="action" value="allow_enrollment">Allow Enrollment</button>
+            {% else %}
+              <button class="btn-s2d btn-s2d-secondary" name="action" value="issue_enrollment">Issue Enrollment Token</button>
+              <button class="btn-s2d btn-s2d-danger-outline" name="action" value="block">Block Device</button>
+            {% endif %}
+          </form>
         </div>
         <div class="row g-4">
           <div class="col-lg-6">
-            <div class="s2d-card h-100"><div class="s2d-card-header"><h3 class="s2d-card-title">Enrollment &amp; Hardware Metadata</h3><span class="s2d-badge s2d-badge-success">Online</span></div>
+            <div class="s2d-card h-100"><div class="s2d-card-header"><h3 class="s2d-card-title">Enrollment &amp; Hardware Metadata</h3><span class="s2d-badge {% if device.status == 'Online' %}s2d-badge-success{% elif device.status == 'Maintenance' %}s2d-badge-danger{% else %}s2d-badge-warning{% endif %}">{{ device.status }}</span></div>
               <div class="s2d-card-body"><div class="kv-grid">
-                <div><div class="kv-item-label">Device ID</div><div class="kv-item-value mono-code" data-bind-field="id">DEV-7701</div></div>
-                <div><div class="kv-item-label">Serial Number</div><div class="kv-item-value mono-code" data-bind-field="serialNumber">S2D-TAB-90811A</div></div>
-                <div><div class="kv-item-label">IMEI</div><div class="kv-item-value mono-code" data-bind-field="imei">358920104481901</div></div>
-                <div><div class="kv-item-label">Enrollment Mode</div><div class="kv-item-value" data-bind-field="enrollmentStatus">Enrolled (AE Dedicated)</div></div>
-                <div><div class="kv-item-label">App Build</div><div class="kv-item-value mono-code" data-bind-field="appVersion">v4.8.2-kiosk</div></div>
-                <div><div class="kv-item-label">Hostel Placement</div><div class="kv-item-value" data-bind-field="wingLocation">North Hall · Floor 2</div></div>
+                <div><div class="kv-item-label">Device ID</div><div class="kv-item-value mono-code" data-bind-field="id">{{ device.device_id }}</div></div>
+                <div><div class="kv-item-label">Serial Number</div><div class="kv-item-value mono-code" data-bind-field="serialNumber">{{ device.serial_number|default:"—" }}</div></div>
+                <div><div class="kv-item-label">IMEI</div><div class="kv-item-value mono-code" data-bind-field="imei">{{ device.imei|default:"—" }}</div></div>
+                <div><div class="kv-item-label">School &amp; Gender Service</div><div class="kv-item-value">{{ device.school.name }} ({{ device.allowed_gender }})</div></div>
+                <div><div class="kv-item-label">App Build</div><div class="kv-item-value mono-code" data-bind-field="appVersion">{{ device.app_version|default:"Not reported" }}</div></div>
+                <div><div class="kv-item-label">Hostel Placement</div><div class="kv-item-value" data-bind-field="wingLocation">{{ device.assigned_wing|default:device.hostel_block }}</div></div>
               </div></div>
             </div>
           </div>

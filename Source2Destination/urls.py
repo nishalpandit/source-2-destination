@@ -36,6 +36,7 @@ urlpatterns = [
     path('super-admin/calling-schedules/index.html', admin_views.calling_schedules, name='super_admin_calling_schedules_html'),
     path('super-admin/validity/', admin_views.validity_overview, name='super_admin_validity'),
     path('super-admin/validity/overview.html', admin_views.validity_overview, name='super_admin_validity_overview_html'),
+    path('super-admin/validity/extend-student/', admin_views.validity_extend_student),
     path('super-admin/validity/rules.html', admin_views.validity_rules, name='super_admin_validity_rules_html'),
     path('super-admin/recharges/', admin_views.recharges_overview, name='super_admin_recharges'),
     path('super-admin/recharges/overview.html', admin_views.recharges_overview, name='super_admin_recharges_overview_html'),
@@ -63,6 +64,8 @@ urlpatterns = [
     path('super-admin/devices/', admin_views.devices_list, name='super_admin_devices_list'),
     path('super-admin/devices/list.html', admin_views.devices_list, name='super_admin_devices_list_html'),
     path('super-admin/devices/register.html', admin_views.device_register, name='super_admin_device_register'),
+    path('super-admin/devices/action/', admin_views.device_admin_action, name='super_admin_device_action'),
+    path('super-admin/devices/status/', admin_views.device_toggle_status, name='super_admin_device_status'),
     path('super-admin/devices/details.html', admin_views.device_details, name='super_admin_device_details'),
 
     # Super Admin Commercial: Subscriptions & Payments 
@@ -110,6 +113,7 @@ urlpatterns = [
     path('franchise/calling-schedules/', franchise_views.calling_schedules, name='franchise_calling_schedules'),
     path('franchise/calling-schedules/index.html', franchise_views.calling_schedules, name='franchise_calling_schedules_html'),
     path('franchise/validity/', franchise_views.validity_overview, name='franchise_validity'),
+    path('franchise/validity/extend-student/', franchise_views.validity_extend_student),
     path('franchise/validity/index.html', franchise_views.validity_overview, name='franchise_validity_html'),
     path('franchise/recharges/', franchise_views.recharges_overview, name='franchise_recharges'),
     path('franchise/recharges/index.html', franchise_views.recharges_overview, name='franchise_recharges_html'),

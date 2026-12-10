@@ -31,23 +31,34 @@
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3 pb-2 border-bottom border-s2d">
           <div class="d-flex align-items-center gap-2">
             <span class="d-inline-block" style="width:8px;height:8px;border-radius:50%;background:#4f46e5;"></span>
-            <span class="fw-semibold text-heading" style="font-size:0.92rem;">Dr. Arthur Pendelton</span>
+            <span class="fw-semibold text-heading" style="font-size:0.92rem;">{{ profile.name|default:"School Administrator" }}</span>
           </div>
-          <div class="d-flex align-items-center gap-2"><a href="edit.html?id=ADM-201" class="btn-s2d btn-s2d-secondary"><i data-lucide="pencil"></i><span>Edit Profile</span></a>
-            <button type="button" class="btn-s2d btn-s2d-danger-outline" data-demo-action="Deactivate School Administrator" data-record-label="ADM-201 · Dr. Arthur Pendelton" data-confirm-prompt="Deactivating this administrator revokes portal access immediately without affecting student calling operations."><i data-lucide="user-x"></i><span>Deactivate</span></button></div>
+          <div class="d-flex align-items-center gap-2"><a href="edit.html?id={{ profile.admin_id|default:'' }}" class="btn-s2d btn-s2d-secondary"><i data-lucide="pencil"></i><span>Edit Profile</span></a>
+            {% if profile %}
+              <form method="post" action="{% url 'source2destination:super_admin_school_admin_status' %}">
+                {% csrf_token %}
+                <input type="hidden" name="admin_id" value="{{ profile.admin_id }}">
+                <input type="hidden" name="return_to_detail" value="1">
+                {% if profile.status == 'Active' %}
+                  <button class="btn-s2d btn-s2d-danger-outline" name="status" value="Deactivated">Deactivate</button>
+                {% else %}
+                  <button class="btn-s2d btn-s2d-secondary" name="status" value="Active">Activate</button>
+                {% endif %}
+              </form>
+            {% endif %}</div>
         </div>
         <div class="row g-4">
           <div class="col-lg-5">
             <div class="s2d-card h-100">
-              <div class="s2d-card-header"><h3 class="s2d-card-title">Identity &amp; Security</h3><span class="s2d-badge s2d-badge-success">Active</span></div>
+              <div class="s2d-card-header"><h3 class="s2d-card-title">Identity &amp; Security</h3><span class="s2d-badge {% if profile.status == 'Active' %}s2d-badge-success{% else %}s2d-badge-danger{% endif %}">{{ profile.status|default:"Active" }}</span></div>
               <div class="s2d-card-body">
                 <div class="kv-grid">
-                  <div><div class="kv-item-label">Admin ID</div><div class="kv-item-value mono-code" data-bind-field="id">ADM-201</div></div>
-                  <div><div class="kv-item-label">MFA Status</div><div class="kv-item-value" data-bind-field="mfaEnabled">Enabled</div></div>
-                  <div><div class="kv-item-label">Email</div><div class="kv-item-value" data-bind-field="email">principal@doonvalley.edu.in</div></div>
-                  <div><div class="kv-item-label">Phone</div><div class="kv-item-value mono-code" data-bind-field="phone">+91 98101 23456</div></div>
-                  <div><div class="kv-item-label">Campus Scope</div><div class="kv-item-value" data-bind-field="school">Doon Valley Residential Academy</div></div>
-                  <div><div class="kv-item-label">Last Session</div><div class="kv-item-value mono-code" data-bind-field="lastLogin">2026-11-10 08:42</div></div>
+                  <div><div class="kv-item-label">Admin ID</div><div class="kv-item-value mono-code" data-bind-field="id">{{ profile.admin_id|default:"—" }}</div></div>
+                  <div><div class="kv-item-label">Designation</div><div class="kv-item-value" data-bind-field="designation">{{ profile.designation|default:"Principal" }}</div></div>
+                  <div><div class="kv-item-label">Email</div><div class="kv-item-value" data-bind-field="email">{{ profile.email|default:"—" }}</div></div>
+                  <div><div class="kv-item-label">Phone</div><div class="kv-item-value mono-code" data-bind-field="phone">{{ profile.phone|default:"—" }}</div></div>
+                  <div><div class="kv-item-label">Campus Scope</div><div class="kv-item-value" data-bind-field="school">{{ profile.school.name|default:"—" }}</div></div>
+                  <div><div class="kv-item-label">Username</div><div class="kv-item-value mono-code">{{ profile.user.username|default:"—" }}</div></div>
                 </div>
               </div>
             </div>
@@ -62,9 +73,7 @@
                     {% for log in audit_logs %}
                     <tr><td class="mono-code">{{ log.timestamp|date:"Y-m-d H:i" }}</td><td>{{ log.target_domain }}</td><td>{{ log.description }}</td><td class="mono-code">{{ log.ip_address|default:"127.0.0.1" }}</td></tr>
                     {% empty %}
-                    <tr><td class="mono-code">2026-11-10 08:15</td><td>Guardian Whitelist</td><td>Verified secondary number for STU-4002</td><td class="mono-code">203.0.113.42</td></tr>
-                    <tr><td class="mono-code">2026-11-09 17:04</td><td>Calling Schedule</td><td>Updated Sunday hostel window</td><td class="mono-code">203.0.113.42</td></tr>
-                    <tr><td class="mono-code">2026-11-08 10:22</td><td>Device Assignment</td><td>Assigned DEV-7703 to East Gables Floor 3</td><td class="mono-code">203.0.113.42</td></tr>
+                    <tr><td colspan="4" class="text-secondary-s2d text-center py-3">No recent activity recorded for this administrator.</td></tr>
                     {% endfor %}
                   </tbody>
                 </table>

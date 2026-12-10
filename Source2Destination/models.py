@@ -310,6 +310,21 @@ class Student(models.Model):
         return f"{self.code} · {self.name} ({self.school.code})"
 
 
+class StudentImportDraft(models.Model):
+    """An administrator's pending spreadsheet preview and its committed result."""
+
+    token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    owner = models.ForeignKey(User, on_delete=models.CASCADE)
+    portal = models.CharField(max_length=24)
+    filename = models.CharField(max_length=255)
+    rows = models.JSONField(default=list)
+    errors = models.JSONField(default=list)
+    total_rows = models.PositiveIntegerField(default=0)
+    imported_count = models.PositiveIntegerField(default=0)
+    expires_at = models.DateTimeField(db_index=True)
+    confirmed_at = models.DateTimeField(null=True)
+
+
 class StudentStatusLog(models.Model):
     """
     Audit log for student account lifecycle status transitions.
@@ -759,6 +774,9 @@ class KioskDevice(models.Model):
     ]
 
     device_id = models.CharField(max_length=64, unique=True, db_index=True, help_text="e.g. DEV-BOOTH-01")
+    api_token_digest = models.CharField(max_length=64, blank=True, editable=False)
+    enrollment_token_digest = models.CharField(max_length=64, blank=True, editable=False)
+    enrollment_expires_at = models.DateTimeField(null=True, blank=True, editable=False)
     school = models.ForeignKey(School, on_delete=models.CASCADE, related_name='kiosk_devices', db_index=True)
     name = models.CharField(max_length=128, help_text="e.g. North Hall Booth 1")
     serial_number = models.CharField(max_length=64, blank=True, default="")
@@ -1015,6 +1033,8 @@ class FinancialTransaction(models.Model):
     ]
 
     transaction_id = models.CharField(max_length=64, unique=True, db_index=True, help_text="e.g. TXN-98421")
+    recharge = models.OneToOneField(StudentRecharge, on_delete=models.SET_NULL, null=True, blank=True,
+                                     related_name='financial_transaction')
     school = models.ForeignKey(School, on_delete=models.CASCADE, related_name='financial_transactions', db_index=True)
     franchise = models.ForeignKey(Franchise, on_delete=models.SET_NULL, null=True, blank=True, related_name='financial_transactions')
     student = models.ForeignKey('Student', on_delete=models.SET_NULL, null=True, blank=True, related_name='financial_transactions')

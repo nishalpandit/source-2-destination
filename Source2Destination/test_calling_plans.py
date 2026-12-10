@@ -9,7 +9,8 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 
 from .calling_services import CallingDurationEngine, RechargeService
-from .models import CallRecord, KioskDevice, RechargePlan, School, SchoolAdminProfile, Student, StudentRecharge
+from .device_access import token_digest
+from .models import CallRecord, FinancialTransaction, KioskDevice, RechargePlan, School, SchoolAdminProfile, Student, StudentRecharge
 
 
 @override_settings(CALL_GATEWAY_SECRET='test-calls', PAYMENT_WEBHOOK_SECRET='test-payments')
@@ -25,8 +26,10 @@ class CallingPlanTests(TestCase):
             code='TEST-STUDENT', calling_code='TEST-CALL', school=self.school, name='Student',
             primary_phone='9812345678', pin='9245',
         )
+        self.device_token = 'kiosk-credential-for-test-fixture-only'
         self.device = KioskDevice.objects.create(
             device_id='TEST-KIOSK', school=self.school, name='Kiosk', assigned_student=self.student,
+            api_token_digest=token_digest(self.device_token),
         )
 
     def post(self, url, data, **headers):
@@ -41,13 +44,13 @@ class CallingPlanTests(TestCase):
     def login(self, pin='9245'):
         return self.post('/api/student/auth/', {
             'device_id': self.device.device_id, 'student_code': self.student.calling_code, 'pin': pin,
-        })
+        }, HTTP_X_DEVICE_TOKEN=self.device_token)
 
     def authorize(self, token):
         return self.post('/api/call/authorize/', {
             'student_code': self.student.code, 'device_id': self.device.device_id,
             'dialed_number': self.student.primary_phone,
-        }, HTTP_AUTHORIZATION=f'Bearer {token}')
+        }, HTTP_AUTHORIZATION=f'Bearer {token}', HTTP_X_DEVICE_TOKEN=self.device_token)
 
     def start(self, expected_seconds):
         token = self.login().json()['session_token']
@@ -109,6 +112,10 @@ class CallingPlanTests(TestCase):
             self.assertEqual(response.status_code, 200, response.content)
             self.assertEqual(response.json()['seconds_added'], 6000)
         self.assertEqual(StudentRecharge.objects.count(), 1)
+        transaction = FinancialTransaction.objects.get()
+        self.assertEqual(transaction.recharge, StudentRecharge.objects.get())
+        self.assertEqual(transaction.gateway_reference, 'verified-payment')
+        self.assertEqual(transaction.amount, Decimal('100.00'))
         token, data = self.start(600)
         self.assertEqual(self.finish(data, 30).json()['amount_deducted'], 0.50)
         self.assertEqual(self.event('/api/call/terminate/', {

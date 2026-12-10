@@ -48,8 +48,8 @@
             <div class="s2d-form-section">
               <div class="form-section-meta"><h3>Super Admin Profile</h3><p>Active operator identity.</p></div>
               <div class="row g-3">
-                <div class="col-md-6 s2d-field"><label class="s2d-label">Full Name <span class="req-star">*</span></label><input type="text" name="admin_name" class="s2d-input" value="Eleanor Vance" required></div>
-                <div class="col-md-6 s2d-field"><label class="s2d-label">Email <span class="req-star">*</span></label><input type="email" name="admin_email" class="s2d-input" value="e.vance@source2destination.io" required></div>
+                <div class="col-md-6 s2d-field"><label class="s2d-label">Full Name <span class="req-star">*</span></label><input type="text" name="admin_name" class="s2d-input" value="{{ request.user.get_full_name|default:request.user.username }}" required></div>
+                <div class="col-md-6 s2d-field"><label class="s2d-label">Email <span class="req-star">*</span></label><input type="email" name="admin_email" class="s2d-input" value="{{ request.user.email|default:settings.support_email }}" required></div>
               </div>
             </div>
             <div class="form-actions-bar"><div class="ms-auto"><button type="submit" class="btn-s2d btn-s2d-primary"><i data-lucide="save"></i><span>Save Settings</span></button></div></div>

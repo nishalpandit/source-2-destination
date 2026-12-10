@@ -37,26 +37,34 @@
         </div>
         <div class="row g-4">
           <div class="col-lg-6">
-            <div class="s2d-card h-100"><div class="s2d-card-header"><h3 class="s2d-card-title">Edit Template: Student Validity Expiry Warning</h3></div>
+            <div class="s2d-card h-100"><div class="s2d-card-header"><h3 class="s2d-card-title">SMS &amp; Low-Balance Alert Settings</h3></div>
               <div class="s2d-card-body">
-                <form method="POST" action="notifications.html" data-s2d-form>
+                <form method="POST" action="notifications.html" data-s2d-form data-success-title="Notification Settings Saved" data-success-desc="SMS sender ID and warning threshold updated in database.">
                   {% csrf_token %}
-                  <div class="s2d-field"><label class="s2d-label">Subject Line <span class="req-star">*</span></label><input type="text" name="subject" class="s2d-input" value="Action Required: Calling Account for {{student_name}} Expires in {{days_left}} Days" required></div>
-                  <div class="s2d-field"><label class="s2d-label">Message Body <span class="req-star">*</span></label><textarea name="body" class="s2d-textarea" required>Dear {{guardian_name}}, the hostel calling validity for {{student_name}} ({{student_code}}) at {{school_name}} expires on {{expiry_date}}. Please complete a term recharge to avoid interruption.</textarea></div>
-                  <button type="submit" class="btn-s2d btn-s2d-primary"><i data-lucide="save"></i><span>Update Template</span></button>
+                  <div class="s2d-field">
+                    <label class="s2d-label">SMS Sender ID <span class="req-star">*</span></label>
+                    <input type="text" name="sms_sender_id" class="s2d-input mono-code" value="{{ settings.sms_sender_id|default:'S2DEDU' }}" required>
+                  </div>
+                  <div class="s2d-field">
+                    <label class="s2d-label">Low Balance Alert Threshold (Minutes) <span class="req-star">*</span></label>
+                    <input type="number" min="1" max="120" name="threshold" class="s2d-input" value="{{ settings.low_balance_threshold_minutes|default:15 }}" required>
+                  </div>
+                  <button type="submit" class="btn-s2d btn-s2d-primary"><i data-lucide="save"></i><span>Save Settings</span></button>
                 </form>
               </div>
             </div>
           </div>
           <div class="col-lg-6">
-            <div class="s2d-card h-100"><div class="s2d-card-header"><h3 class="s2d-card-title">Recent Dispatch History</h3></div>
+            <div class="s2d-card h-100"><div class="s2d-card-header"><h3 class="s2d-card-title">Notification Configuration Log</h3></div>
               <div class="s2d-table-wrap">
                 <table class="s2d-table">
-                  <thead><tr><th>Timestamp</th><th>Channel</th><th>Recipient</th><th>Template</th><th>Status</th></tr></thead>
+                  <thead><tr><th>Timestamp</th><th>Actor</th><th>Change</th></tr></thead>
                   <tbody>
-                    <tr><td class="mono-code">10 Nov 08:30</td><td>Email</td><td>parent.rajesh@example.in</td><td>Recharge Receipt</td><td><span class="s2d-badge s2d-badge-success">Delivered</span></td></tr>
-                    <tr><td class="mono-code">10 Nov 07:00</td><td>Email</td><td>principal@doonvalley.edu.in</td><td>Subscription 10d Alert</td><td><span class="s2d-badge s2d-badge-success">Delivered</span></td></tr>
-                    <tr><td class="mono-code">09 Nov 18:00</td><td>SMS</td><td>+91 98101 98765</td><td>Low Credit Alert (18m)</td><td><span class="s2d-badge s2d-badge-success">Delivered</span></td></tr>
+                    {% for log in notification_logs %}
+                    <tr><td class="mono-code">{{ log.timestamp|date:"Y-m-d H:i" }}</td><td>{{ log.actor }}</td><td>{{ log.description }}</td></tr>
+                    {% empty %}
+                    <tr><td colspan="3" class="text-secondary-s2d text-center py-4">No notification configuration changes logged yet.</td></tr>
+                    {% endfor %}
                   </tbody>
                 </table>
               </div>

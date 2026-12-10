@@ -40,7 +40,7 @@
             {% csrf_token %}
             <input type="hidden" name="device_id" value="{{ device.device_id|default:'' }}">
             <div class="s2d-form-section">
-              <div class="form-section-meta"><h3>Hardware Identity</h3><p>Verified against Android Management API enrollment tokens on the backend.</p></div>
+              <div class="form-section-meta"><h3>Hardware Identity</h3><p>Enter the identifiers for the kiosk you want to register.</p></div>
               <div class="row g-3">
                 <div class="col-md-6 s2d-field"><label class="s2d-label">Terminal Label / Booth Name <span class="req-star">*</span></label><input type="text" name="deviceName" class="s2d-input" value="{{ device.name|default:'' }}" placeholder="North Hall Booth 3" required></div>
                 <div class="col-md-6 s2d-field"><label class="s2d-label">Hardware Model <span class="req-star">*</span></label><select name="model" class="s2d-select" required><option>Samsung Galaxy Tab Active5 Enterprise</option><option>Lenovo Tab K11 Kiosk Edition</option></select></div>
@@ -72,7 +72,7 @@
                 <div class="col-md-4 s2d-field"><label class="s2d-label">Kiosk Policy Profile <span class="req-star">*</span></label><select name="policy" class="s2d-select"><option>Single-App Dedicated Calling Kiosk (Recommended)</option><option>Warden Desk Multi-Student Supervisor Mode</option></select></div>
               </div>
             </div>
-            <div class="form-actions-bar"><div class="ms-auto d-flex gap-2"><a href="list.html" class="btn-s2d btn-s2d-secondary">Cancel</a><button type="submit" class="btn-s2d btn-s2d-primary"><i data-lucide="qr-code"></i><span>Stage Device &amp; Request Token</span></button></div></div>
+            <div class="form-actions-bar"><div class="ms-auto d-flex gap-2"><a href="list.html" class="btn-s2d btn-s2d-secondary">Cancel</a><button type="submit" class="btn-s2d btn-s2d-primary"><i data-lucide="qr-code"></i><span>Save Device</span></button></div></div>
           </form>
         </div></div>
     

@@ -550,7 +550,7 @@
               'sa-schools-table': { url: '/super-admin/schools/status/', idKey: 'ids' },
               'sa-franchises-table': { url: '/super-admin/franchises/status/', idKey: 'ids' },
               'sa-school-admins-table': { url: '/super-admin/school-admins/status/', idKey: 'ids' },
-              'sa-devices-table': { url: '/school-admin/devices/status/', idKey: 'ids' },
+              'sa-devices-table': { url: '/super-admin/devices/status/', idKey: 'ids' },
               'sch-devices-table': { url: '/school-admin/devices/status/', idKey: 'ids' },
               'sch-guardians-table': { url: '/school-admin/guardians/status/', idKey: 'ids' },
               'sch-wardens-table': { url: '/school-admin/hostel-wardens/status/', idKey: 'ids' },
@@ -570,7 +570,7 @@
             try {
               const csrf = (document.querySelector('[name=csrfmiddlewaretoken]') || {}).value 
                 || (document.cookie.match(/csrftoken=([^;]+)/) || [])[1] || '';
-              await fetch(endpoint, {
+              const res = await fetch(endpoint, {
                 method: 'POST',
                 headers: {
                   'Content-Type': 'application/json',
@@ -579,8 +579,21 @@
                 },
                 body: JSON.stringify(payload)
               });
+              let resJson = {};
+              try {
+                resJson = await res.json();
+              } catch (_) {}
+              if (!res.ok || resJson.status === 'error') {
+                throw new Error(resJson.message || resJson.error || `Request failed (${res.status})`);
+              }
             } catch (e) {
               console.warn('Bulk status dispatch error:', e);
+              window.S2DNotify.show({
+                title: 'Batch Status Failed',
+                description: e.message || `Could not apply "${act}" to selected record(s).`,
+                type: 'danger'
+              });
+              return;
             }
           }
 
