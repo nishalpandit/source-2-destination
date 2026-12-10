@@ -9,6 +9,7 @@ import json
 import uuid
 from datetime import timedelta
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.utils import timezone
@@ -27,6 +28,7 @@ from .calling_services import (
 from .access import accessible_schools
 from .device_access import device_eligibility, device_enabled, token_digest, token_matches
 from .student_codes import CallingCodeUnavailable, create_student_with_code
+from .input_validation import read_date, read_integer
 
 
 def _parse_request_data(request):
@@ -153,8 +155,16 @@ def student_auth(request):
         return JsonResponse({"error": "METHOD_NOT_ALLOWED", "message": "POST required for student authentication."}, status=405)
 
     data = _parse_request_data(request)
-    device_id = (data.get('device_id') or '').strip()
-    student_code = (data.get('student_code') or data.get('code') or '').strip()
+    device_id = data.get('device_id', '')
+    student_code = data.get('student_code') or data.get('code', '')
+    if not isinstance(device_id, str):
+        return JsonResponse({'error': 'INVALID_DEVICE_ID', 'message': 'device_id must be text.'}, status=400)
+    if type(student_code) is int and 1000 <= student_code <= 9999:
+        student_code = str(student_code)
+    if not isinstance(student_code, str):
+        return JsonResponse({'error': 'INVALID_STUDENT_CODE', 'message': 'Provide a student code.'}, status=400)
+    device_id = device_id.strip()
+    student_code = student_code.strip()
     pin = str(data.get('pin') or '').strip()
 
     if not device_id:
@@ -766,6 +776,30 @@ def device_config(request, device_id):
     }, status=200)
 
 
+def _bulk_student_fields(row):
+    if not isinstance(row, dict):
+        raise ValidationError('Expected a student record.')
+    defaults = {
+        'code': '', 'name': '', 'primary_phone': row.get('phone') or '',
+        'guardian_name': 'Primary Guardian', 'guardian_relation': 'Father',
+        'class_name': 'General', 'section': 'Section A', 'pin': '1234',
+    }
+    values = {}
+    for key, default in defaults.items():
+        value = row.get(key)
+        if value is None or value == '':
+            value = default
+        max_length = Student._meta.get_field(key).max_length
+        if not isinstance(value, str) or len(value.strip()) > max_length:
+            raise ValidationError(f'{key} must be text with at most {max_length} characters.')
+        values[key] = value.strip()
+    if not values['code'] or not values['name']:
+        raise ValidationError("Student 'code' and 'name' are required.")
+    minutes = row.get('remaining_minutes')
+    values['remaining_minutes'] = read_integer(120 if minutes in (None, '') else minutes, 'Remaining minutes')
+    return values
+
+
 def student_bulk_sync(request, school_code):
     """Import or update student and guardian list in bulk."""
     if request.method != "POST":
@@ -793,28 +827,26 @@ def student_bulk_sync(request, school_code):
 
     with transaction.atomic():
         for idx, sdata in enumerate(students_data):
-            code = (sdata.get('code') or '').strip()
-            name = (sdata.get('name') or '').strip()
-            if not code or not name:
-                errors.append(f"Row {idx}: Missing student 'code' or 'name'.")
+            try:
+                fields = _bulk_student_fields(sdata)
+            except ValidationError as exc:
+                errors.append(f'Row {idx}: {exc.messages[0]}')
                 continue
 
-            primary_phone = (sdata.get('primary_phone') or sdata.get('phone') or '').strip()
-            guardian_name = (sdata.get('guardian_name') or 'Primary Guardian').strip()
-            guardian_rel = (sdata.get('guardian_relation') or 'Father').strip()
-            class_name = (sdata.get('class_name') or 'General').strip()
-            section = (sdata.get('section') or 'Section A').strip()
-            pin = (sdata.get('pin') or '1234').strip()
-            minutes = int(sdata.get('remaining_minutes') or 120)
+            code = fields['code']
+            primary_phone = fields['primary_phone']
+            guardian_name = fields['guardian_name']
+            guardian_rel = fields['guardian_relation']
+            pin = fields['pin']
 
             student = Student.objects.filter(code=code).first()
             if student and student.school_id != school.pk:
                 errors.append(f"Row {idx}: Student code belongs to a different school.")
                 continue
             if student:
-                student.name = name
-                student.class_name = class_name
-                student.section = section
+                student.name = fields['name']
+                student.class_name = fields['class_name']
+                student.section = fields['section']
                 if primary_phone:
                     student.primary_phone = primary_phone
                 if guardian_name:
@@ -827,22 +859,20 @@ def student_bulk_sync(request, school_code):
                 updated_count += 1
             else:
                 try:
+                    fields['primary_phone'] = primary_phone or "+91 98000 00000"
                     student = create_student_with_code(
-                        code=code,
-                        name=name,
                         school=school,
-                        class_name=class_name,
-                        section=section,
-                        guardian_name=guardian_name,
-                        guardian_relation=guardian_rel,
-                        primary_phone=primary_phone or "+91 98000 00000",
-                        pin=pin,
-                        remaining_minutes=minutes,
                         status="Active",
-                        validity_expiry=timezone.now().date() + timedelta(days=90)
+                        validity_expiry=timezone.localdate() + timedelta(days=90),
+                        **fields,
                     )
                 except CallingCodeUnavailable as exc:
                     errors.append(f"Row {idx}: {exc}")
+                    continue
+                except IntegrityError:
+                    if not Student.objects.filter(code=code).exists():
+                        raise
+                    errors.append(f'Row {idx}: Student code was registered during this sync. Retry the row.')
                     continue
                 created_count += 1
 
@@ -987,11 +1017,17 @@ def school_call_data(request, school_code):
     if status_filter:
         qs = qs.filter(call_status=status_filter)
 
-    start_date = request.GET.get('start_date')
+    try:
+        start_date = read_date(request.GET.get('start_date'), 'Start date')
+        end_date = read_date(request.GET.get('end_date'), 'End date')
+    except ValidationError as exc:
+        return JsonResponse({'error': 'INVALID_DATE', 'message': exc.messages[0]}, status=400)
+    if start_date and end_date and start_date > end_date:
+        return JsonResponse({'error': 'INVALID_DATE_RANGE', 'message': 'Start date must be on or before end date.'}, status=400)
+
     if start_date:
         qs = qs.filter(start_time__date__gte=start_date)
 
-    end_date = request.GET.get('end_date')
     if end_date:
         qs = qs.filter(start_time__date__lte=end_date)
 
