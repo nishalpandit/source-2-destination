@@ -425,10 +425,13 @@ class RechargeService:
     @classmethod
     @transaction.atomic
     def process_recharge(cls, student, plan=None, amount=None, validity_days=None, plan_type=None,
-                         payment_mode="Campus Bursar Desk Ledger", voucher_ref="", payment_reference=None):
+                         payment_mode="Campus Bursar Desk Ledger", voucher_ref="", payment_reference=None,
+                         complimentary=False):
         student = Student.objects.select_for_update().select_related('school').get(pk=student.pk)
         school = student.school
         billing_type = plan_type or (plan.plan_type if plan else school.billing_plan_type)
+        if complimentary and (billing_type != 'validity' or payment_reference):
+            raise ValueError('Complimentary allocations are available for unpaid validity extensions only.')
         try:
             value = Decimal(str(amount if amount is not None else plan.price if plan else 0))
             if not value.is_finite() or value < 0 or value > Decimal('999999.99') or value != value.quantize(Decimal('0.01')):
@@ -482,7 +485,7 @@ class RechargeService:
             plan_name_cache=plan.name if plan else (
                 f'Validity Plan ({days} days)' if days else 'Pay-Per-Minute Top-Up'
             ),
-            amount=value, minutes_added=seconds_added // 60, seconds_added=seconds_added,
+            amount=0 if complimentary else value, minutes_added=seconds_added // 60, seconds_added=seconds_added,
             validity_days_added=days, payment_mode=payment_mode, voucher_ref=voucher_ref or recharge_id,
             payment_reference=payment_reference,
         )

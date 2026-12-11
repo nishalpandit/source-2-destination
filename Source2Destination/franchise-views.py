@@ -38,6 +38,7 @@ from .student_import import student_import_page
 from .student_codes import CallingCodeUnavailable, create_student_with_code
 from .recharge_requests import submit_request
 from .input_validation import invalid_form, read_date, read_decimal, read_integer
+from .portal_credentials import validate_portal_password
 
 
 def get_current_franchise(request):
@@ -188,13 +189,17 @@ def school_add(request):
             return invalid_form(exc)
 
         admin_username = request.POST.get('username', '').strip() or f"admin_{code.lower().replace('-', '_')}"
-        admin_password = request.POST.get('password', '').strip()
+        admin_password = request.POST.get('password', '')
         admin_email = request.POST.get('adminEmail') or request.POST.get('admin_email') or f"admin@{code.lower()}.edu"
         admin_name = request.POST.get('admin_name', 'Campus Administrator').strip()
         if not admin_password:
             return HttpResponseBadRequest('Set a password for the new school administrator.')
         if User.objects.filter(username__iexact=admin_username).exists():
             return HttpResponseBadRequest('That username is already assigned. Choose a new username.')
+        try:
+            validate_portal_password(admin_password, User(username=admin_username, email=admin_email, first_name=admin_name))
+        except ValidationError as exc:
+            return invalid_form(exc)
 
         try:
             with transaction.atomic():

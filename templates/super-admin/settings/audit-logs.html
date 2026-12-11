@@ -53,11 +53,8 @@
   <script src="{% static 'js/forms.js' %}"></script>
   <script src="{% static 'js/charts.js' %}"></script>
   <script src="{% static 'js/animations.js' %}"></script>
-  <script>
-    if (window.S2D_DEMO && {{ audit_logs_json|safe }}) {
-      window.S2D_DEMO.auditLogs = {{ audit_logs_json|safe }};
-    }
-  </script>
+  {{ audit_logs_data|json_script:"hq-audit-data" }}
+  <script>window.S2D_DEMO.auditLogs = JSON.parse(document.getElementById('hq-audit-data').textContent);</script>
   <script src="{% static 'js/app.js' %}"></script>
 </body>
 </html>

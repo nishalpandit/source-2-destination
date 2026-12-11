@@ -22,8 +22,8 @@ def login_view(request):
     """
     Unified Single Sign-In Portal for all roles:
     1. Super Admin (Django superuser) -> /super-admin/dashboard.html
-    2. Franchise Admin (user: franchise, pass: 12345) -> /franchise/dashboard.html
-    3. School Admin (user: school, pass: 12345) -> /school-admin/dashboard.html
+    2. Franchise Admin -> /franchise/dashboard.html
+    3. School Admin -> /school-admin/dashboard.html
     """
     # If user is already authenticated on GET, verify their authorization for next_url
     if request.user.is_authenticated and request.method == 'GET':

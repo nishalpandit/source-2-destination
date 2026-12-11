@@ -1,9 +1,11 @@
 import re
+from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.contrib.auth import logout as auth_logout
 
 from .access import active_franchise, active_school_profile, headquarters_user
+from .headquarters_permissions import HEADQUARTERS_MODULES, can_access_headquarters_module
 
 
 def is_user_authorized_for_path(user, path):
@@ -64,6 +66,8 @@ class RoleAccessMiddleware:
 
     def __call__(self, request):
         path = request.path
+        if path.startswith('/admin/') and request.user.is_authenticated and not request.user.is_superuser:
+            raise PermissionDenied('Django administration is reserved for Super Admin accounts.')
 
         # Check exemptions
         if path in self.EXEMPT_EXACT or any(path.startswith(prefix) for prefix in self.EXEMPT_PREFIXES):
@@ -90,3 +94,27 @@ class RoleAccessMiddleware:
             return redirect(f"/?next={path}")
 
         return self.get_response(request)
+
+    def process_view(self, request, view_func, view_args, view_kwargs):
+        if not request.path.startswith('/super-admin/') or request.user.is_superuser:
+            return None
+        if request.resolver_match.url_name == 'super_admin_page':
+            raise PermissionDenied('This headquarters page is restricted.')
+        if not request.user.is_staff:
+            return None
+        request.hq_navigation = [
+            module for module in HEADQUARTERS_MODULES if can_access_headquarters_module(request.user, module.key)
+        ]
+        path = request.path.removeprefix('/super-admin/')
+        if path in ('', 'dashboard.html'):
+            return None
+        if path == 'settings/roles.html':
+            raise PermissionDenied('Only Super Admin accounts can manage roles.')
+        key = path.split('/', 1)[0]
+        if path == 'settings/audit-logs.html':
+            key = 'audit'
+        write = request.method not in ('GET', 'HEAD', 'OPTIONS')
+        if path.endswith(('/add.html', '/edit.html', '/create.html', '/create-plan.html', '/register.html')):
+            write = True
+        if not can_access_headquarters_module(request.user, key, write):
+            raise PermissionDenied('Your headquarters role does not allow this action.')

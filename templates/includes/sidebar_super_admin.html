@@ -21,6 +21,19 @@
     </div>
   </div>
 
+  {% if not request.user.is_superuser %}
+  <div class="sidebar-group">
+    <div class="sidebar-group-label">Assigned Modules</div>
+    {% for module in request.hq_navigation %}
+    <div class="nav-item-box">
+      <a href="/super-admin/{{ module.path }}" class="sidebar-link {% if request.path == '/super-admin/'|add:module.path %}active{% endif %}">
+        <span class="sidebar-link-icon"><i data-lucide="circle-dot"></i></span>
+        <span class="sidebar-link-label">{{ module.label }}</span>
+      </a>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
   <!-- Institutions & Access -->
   <div class="sidebar-group">
     <div class="sidebar-group-label">Institutions &amp; Access</div>
@@ -183,9 +196,11 @@
         <a href="/super-admin/settings/general.html" class="sidebar-sublink {% if request.path == '/super-admin/settings/general.html' %}active{% endif %}">General &amp; Admin Settings</a>
         <a href="/super-admin/settings/notifications.html" class="sidebar-sublink {% if request.path == '/super-admin/settings/notifications.html' %}active{% endif %}">Notification Templates</a>
         <a href="/super-admin/settings/audit-logs.html" class="sidebar-sublink {% if request.path == '/super-admin/settings/audit-logs.html' %}active{% endif %}">Audit Activity Log</a>
+        <a href="{% url 'source2destination:super_admin_roles' %}" class="sidebar-sublink {% if request.resolver_match.url_name == 'super_admin_roles' %}active{% endif %}">Role &amp; Permission Management</a>
       </div>
     </div>
   </div>
+  {% endif %}
 </nav>
 
 <div class="sidebar-footer">

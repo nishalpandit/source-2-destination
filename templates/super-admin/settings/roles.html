@@ -1,0 +1,113 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% if staff_landing %}Headquarters{% else %}Role &amp; Permission Management{% endif %} · Source 2 Destination</title>
+  <link rel="icon" type="image/svg+xml" href="{% static 'icons/favicon.svg' %}">
+  <link rel="stylesheet" href="{% static 'vendor/bootstrap.min.css' %}">
+  <link rel="stylesheet" href="{% static 'css/main.css' %}">
+  <link rel="stylesheet" href="{% static 'css/layout.css' %}">
+  <link rel="stylesheet" href="{% static 'css/components.css' %}">
+  <link rel="stylesheet" href="{% static 'css/tables.css' %}">
+  <link rel="stylesheet" href="{% static 'css/forms.css' %}">
+  <link rel="stylesheet" href="{% static 'css/responsive.css' %}">
+</head>
+<body data-role="super-admin" data-root="{% if staff_landing %}../{% else %}../../{% endif %}" data-section="Settings &amp; Audit" data-page-title="{% if staff_landing %}Headquarters{% else %}Role &amp; Permission Management{% endif %}">
+  <div class="app-shell">
+    <aside class="app-sidebar" id="app-sidebar">{% include 'includes/sidebar_super_admin.html' %}</aside>
+    <div class="app-main">
+      <header class="app-topbar" id="app-topbar"></header>
+      <main class="app-content">
+        {% if staff_landing %}
+        <h1 class="h2-s2d mb-3">Headquarters Workspace</h1>
+        <div class="s2d-card"><div class="s2d-card-body d-flex flex-wrap gap-2">
+          {% for module in request.hq_navigation %}
+          <a href="/super-admin/{{ module.path }}" class="btn-s2d btn-s2d-secondary">{{ module.label }}</a>
+          {% empty %}
+          <p class="mb-0">Your account has no assigned modules. Contact a Super Admin to request access.</p>
+          {% endfor %}
+        </div></div>
+        {% else %}
+        <div class="d-flex justify-content-between align-items-center gap-3 mb-3">
+          <h1 class="h2-s2d mb-0">Role &amp; Permission Management</h1>
+          <a class="btn-s2d btn-s2d-secondary" href="{% url 'source2destination:super_admin_roles' %}">New Role</a>
+        </div>
+        {% for message in messages %}<p class="alert alert-success" role="status">{{ message }}</p>{% endfor %}
+        <div class="row g-3">
+          <div class="col-lg-4">
+            <div class="s2d-card mb-3">
+              <div class="s2d-card-header"><h2 class="s2d-card-title">Headquarters Roles</h2></div>
+              <div class="s2d-card-body d-grid gap-2">
+                {% for role_id, name in roles %}
+                <a class="btn-s2d btn-s2d-secondary" href="?id={{ role_id }}"{% if role_id == role.pk %} aria-current="page"{% endif %}>{{ name }}</a>
+                {% empty %}<p class="mb-0">No custom roles have been created.</p>{% endfor %}
+              </div>
+            </div>
+            {% if role %}
+            <div class="s2d-card">
+              <div class="s2d-card-header"><h2 class="s2d-card-title">Create Headquarters Staff</h2></div>
+              <div class="s2d-card-body">
+                <form method="post">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="create_staff">
+                  <div class="s2d-field"><label for="staff-username" class="s2d-label">Username</label><input id="staff-username" type="text" name="username" class="s2d-input" required maxlength="150" autocomplete="off"></div>
+                  <div class="s2d-field"><label for="staff-password" class="s2d-label">Initial password</label><input id="staff-password" type="password" name="password" class="s2d-input" minlength="12" required autocomplete="new-password"></div>
+                  <button type="submit" class="btn-s2d btn-s2d-primary">Create Staff Account</button>
+                </form>
+              </div>
+            </div>
+            {% endif %}
+          </div>
+          <div class="col-lg-8">
+            <div class="s2d-card">
+              <div class="s2d-card-header"><h2 class="s2d-card-title">{% if role %}Edit Role{% else %}Create Role{% endif %}</h2></div>
+              <div class="s2d-card-body">
+                <form method="post">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="save">
+                  <div class="s2d-field"><label for="role-name" class="s2d-label">Role Name</label><input id="role-name" type="text" name="name" class="s2d-input" maxlength="146" required value="{{ role_name }}"></div>
+                  <p>Manage includes viewing, creating, and editing records for that module. Staff can belong to multiple roles.</p>
+                  <div class="table-responsive">
+                    <table class="s2d-table">
+                      <thead><tr><th scope="col">Module</th><th scope="col">View</th><th scope="col">Manage</th></tr></thead>
+                      <tbody>{% for option in permission_options %}
+                        <tr>
+                          <th scope="row">{{ option.label }}</th>
+                          <td><input type="checkbox" name="permissions" value="{{ option.view }}" aria-label="View {{ option.label }}"{% if option.view_selected %} checked{% endif %}></td>
+                          <td>{% if option.manage %}<input type="checkbox" name="permissions" value="{{ option.manage }}" aria-label="Manage {{ option.label }}"{% if option.manage_selected %} checked{% endif %}>{% else %}—{% endif %}</td>
+                        </tr>
+                      {% endfor %}</tbody>
+                    </table>
+                  </div>
+                  <div class="s2d-field mt-3">
+                    <label for="role-members" class="s2d-label">Assigned Staff</label>
+                    <select id="role-members" name="members" class="s2d-select" multiple size="5">
+                      {% for account in staff %}<option value="{{ account.pk }}"{% if account.pk in assigned_ids %} selected{% endif %}>{{ account.username }}{% if not account.is_active %} (Inactive){% endif %}</option>{% endfor %}
+                    </select>
+                  </div>
+                  <button type="submit" class="btn-s2d btn-s2d-primary">Save Role</button>
+                </form>
+                {% if role %}
+                <form method="post" class="mt-3" onsubmit="return window.confirm('Delete this role and revoke its permissions from assigned staff?')">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="delete">
+                  <button type="submit" class="btn-s2d btn-s2d-danger">Delete Role</button>
+                </form>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+        </div>
+        {% endif %}
+      </main>
+    </div>
+  </div>
+  <script src="{% static 'vendor/lucide.min.js' %}"></script>
+  <script src="{% static 'js/notifications.js' %}"></script>
+  <script src="{% static 'js/navigation.js' %}"></script>
+  <script src="{% static 'js/sidebar.js' %}"></script>
+  <script src="{% static 'js/app.js' %}"></script>
+</body>
+</html>
