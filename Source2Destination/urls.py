@@ -66,6 +66,7 @@ urlpatterns = [
     path('super-admin/devices/register.html', admin_views.device_register, name='super_admin_device_register'),
     path('super-admin/devices/action/', admin_views.device_admin_action, name='super_admin_device_action'),
     path('super-admin/devices/status/', admin_views.device_toggle_status, name='super_admin_device_status'),
+    path('super-admin/devices/delete/', admin_views.device_delete, name='super_admin_device_delete'),
     path('super-admin/devices/details.html', admin_views.device_details, name='super_admin_device_details'),
 
     # Super Admin Commercial: Subscriptions & Payments 
@@ -87,6 +88,7 @@ urlpatterns = [
     path('super-admin/settings/general.html', admin_views.settings_general, name='super_admin_settings_general'),
     path('super-admin/settings/notifications.html', admin_views.settings_notifications, name='super_admin_settings_notifications'),
     path('super-admin/settings/audit-logs.html', admin_views.settings_audit_logs, name='super_admin_settings_audit_logs'),
+    path('super-admin/settings/roles.html', admin_views.headquarters_roles, name='super_admin_roles'),
 
     # Super Admin Dashboards & Subpages
     path('super-admin/', admin_views.dashboard, name='super_admin_dashboard'),

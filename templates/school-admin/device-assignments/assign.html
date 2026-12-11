@@ -53,7 +53,7 @@
                           data-name="{{ d.name }}" 
                           data-id="{{ d.device_id }}" 
                           data-status="{{ d.status }}" 
-                          data-battery="{{ d.battery_level }}" 
+                          data-battery="{{ d.battery_level|default:'' }}" 
                           data-signal="{{ d.signal_strength }}" 
                           data-gender="{{ d.allowed_gender }}"
                           {% if preselected_device == d.device_id %}selected{% endif %}>
@@ -186,7 +186,8 @@
               document.getElementById('prevName').textContent = opt.getAttribute('data-name') || opt.value;
               document.getElementById('prevId').textContent = opt.getAttribute('data-id') || opt.value;
               document.getElementById('prevStatus').textContent = opt.getAttribute('data-status') || 'Online';
-              document.getElementById('prevBattery').textContent = (opt.getAttribute('data-battery') || '95') + '%';
+              const rawBatt = opt.getAttribute('data-battery');
+              document.getElementById('prevBattery').textContent = (rawBatt && rawBatt !== 'None') ? (rawBatt + '%') : 'Not reported';
 
               const meta = devicesMeta[opt.value] || { allowed_gender: 'All', student_ids: [], warden_id: '' };
               genderSelect.value = meta.allowed_gender || 'All';

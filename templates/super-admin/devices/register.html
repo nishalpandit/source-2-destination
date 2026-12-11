@@ -36,40 +36,23 @@
           <div class="d-flex align-items-center gap-2"><a href="list.html" class="btn-s2d btn-s2d-secondary"><i data-lucide="arrow-left"></i><span>Device Registry</span></a></div>
         </div>
         <div class="s2d-card"><div class="s2d-card-body">
-          <form method="POST" action="register.html" data-s2d-form data-warn-unsaved="true">
+          <form method="POST" action="{% url 'source2destination:super_admin_device_register' %}" data-server-submit data-warn-unsaved="true">
             {% csrf_token %}
             <input type="hidden" name="device_id" value="{{ device.device_id|default:'' }}">
             <div class="s2d-form-section">
-              <div class="form-section-meta"><h3>Hardware Identity</h3><p>Enter the identifiers for the kiosk you want to register.</p></div>
+              <div class="form-section-meta"><h3>Terminal Identity</h3><p>Name the calling booth. Real hardware model, Android OS, and serial are reported automatically after enrollment.</p></div>
               <div class="row g-3">
-                <div class="col-md-6 s2d-field"><label class="s2d-label">Terminal Label / Booth Name <span class="req-star">*</span></label><input type="text" name="deviceName" class="s2d-input" value="{{ device.name|default:'' }}" placeholder="North Hall Booth 3" required></div>
-                <div class="col-md-6 s2d-field"><label class="s2d-label">Hardware Model <span class="req-star">*</span></label><select name="model" class="s2d-select" required><option>Samsung Galaxy Tab Active5 Enterprise</option><option>Lenovo Tab K11 Kiosk Edition</option></select></div>
-                <div class="col-md-6 s2d-field"><label class="s2d-label">Manufacturer Serial Number <span class="req-star">*</span></label><input type="text" name="serialNumber" class="s2d-input mono-code" value="{{ device.serial_number|default:'' }}" placeholder="S2D-TAB-90899X" required></div>
-                <div class="col-md-6 s2d-field"><label class="s2d-label">15-Digit IMEI <span class="req-star">*</span></label><input type="text" name="imei" class="s2d-input mono-code" value="{{ device.imei|default:'' }}" placeholder="358920104489901" required></div>
+                {% for field in terminal_fields %}
+                <div class="col-md-6 s2d-field"><label for="{{ field.id_for_label }}" class="s2d-label">{{ field.label }} <span class="req-star">*</span></label>{{ field }}{{ field.errors }}</div>
+                {% endfor %}
               </div>
             </div>
             <div class="s2d-form-section">
               <div class="form-section-meta"><h3>Campus Allocation &amp; Kiosk Policy</h3><p>Assign device to an active school and lock down dialer permissions.</p></div>
               <div class="row g-3">
-                <div class="col-md-4 s2d-field"><label class="s2d-label">Assigned School <span class="req-star">*</span></label>
-                  <select name="school" class="s2d-select" required>
-                    <option value="">Select school...</option>
-                    {% for s in schools %}
-                    <option value="{{ s.code }}" {% if device and device.school.code == s.code %}selected{% endif %}>{{ s.code }} · {{ s.name }}</option>
-                    {% empty %}
-                    <option value="SCH-1001">Oakridge Residential Academy</option>
-                    {% endfor %}
-                  </select>
-                </div>
-                <div class="col-md-4 s2d-field">
-                  <label class="s2d-label">Gender Service Policy <span class="req-star">*</span></label>
-                  <select name="allowed_gender" class="s2d-select" required>
-                    <option value="All" {% if not device or device.allowed_gender == 'All' %}selected{% endif %}>All Genders (Shared Kiosk)</option>
-                    <option value="Male" {% if device and device.allowed_gender == 'Male' %}selected{% endif %}>Male Students Only</option>
-                    <option value="Female" {% if device and device.allowed_gender == 'Female' %}selected{% endif %}>Female Students Only</option>
-                  </select>
-                </div>
-                <div class="col-md-4 s2d-field"><label class="s2d-label">Kiosk Policy Profile <span class="req-star">*</span></label><select name="policy" class="s2d-select"><option>Single-App Dedicated Calling Kiosk (Recommended)</option><option>Warden Desk Multi-Student Supervisor Mode</option></select></div>
+                {% for field in allocation_fields %}
+                <div class="col-md-6 s2d-field"><label for="{{ field.id_for_label }}" class="s2d-label">{{ field.label }}{% if field.field.required %} <span class="req-star">*</span>{% endif %}</label>{{ field }}{{ field.errors }}</div>
+                {% endfor %}
               </div>
             </div>
             <div class="form-actions-bar"><div class="ms-auto d-flex gap-2"><a href="list.html" class="btn-s2d btn-s2d-secondary">Cancel</a><button type="submit" class="btn-s2d btn-s2d-primary"><i data-lucide="qr-code"></i><span>Save Device</span></button></div></div>

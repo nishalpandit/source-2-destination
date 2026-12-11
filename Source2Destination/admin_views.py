@@ -11,13 +11,14 @@ from calendar import monthrange
 from django import forms
 from django.contrib import messages
 from datetime import timedelta
+from ipaddress import ip_address
 from django.shortcuts import render, redirect, get_object_or_404
 from django.http import HttpResponse, Http404, HttpResponseBadRequest, JsonResponse
 from django.template.loader import get_template
 from django.template import TemplateDoesNotExist
 from django.utils import timezone
-from django.contrib.auth.models import User
-from django.core.exceptions import ValidationError
+from django.contrib.auth.models import Group, Permission, User
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Sum, Count, Q, Avg, Min, Max
 from .models import (
@@ -39,25 +40,31 @@ from .plan_forms import RechargePlanForm, SchoolCallingPolicyForm
 from .device_access import device_enabled, issue_enrollment_token, revoke_device_credentials
 from .input_validation import invalid_form, read_decimal, read_integer
 from .access import scoped_record
+from .portal_credentials import save_school_admin_login, validate_portal_password
+from .headquarters_permissions import HEADQUARTERS_MODULES
 
 
-def log_admin_action(actor="Super Admin", action_type="UPDATE", domain="General", target_id="", description="", ip="127.0.0.1"):
+def log_admin_action(request, action_type, domain, target_id, description):
     try:
-        SystemAuditLog.objects.create(
-            actor=actor,
-            actor_role="SUPER_ADMIN",
-            action_type=action_type,
-            target_domain=domain,
-            target_id=str(target_id),
-            description=description,
-            ip_address=ip or "127.0.0.1"
-        )
-    except Exception:
-        pass
+        ip = request.META.get('REMOTE_ADDR')
+        ip = str(ip_address(ip)) if ip else None
+    except ValueError:
+        ip = None
+    SystemAuditLog.objects.create(
+        actor=request.user.get_username()[:128],
+        actor_role='SUPER_ADMIN' if request.user.is_superuser else 'HQ_STAFF',
+        action_type=action_type,
+        target_domain=domain,
+        target_id=str(target_id)[:64],
+        description=description,
+        ip_address=ip,
+    )
 
 
 def dashboard(request):
     """Render Super Admin Primary Dashboard with live system metrics."""
+    if not request.user.is_superuser:
+        return render(request, 'super-admin/settings/roles.html', {'staff_landing': True})
     total_campuses = School.objects.count()
     active_campuses = School.objects.filter(status='Active').count()
     active_school_percent = round((active_campuses / total_campuses * 100), 1) if total_campuses > 0 else 0.0
@@ -70,9 +77,9 @@ def dashboard(request):
     active_kiosks = KioskDevice.objects.filter(status='Online').count()
     total_kiosks = KioskDevice.objects.count()
 
-    total_revenue_val = (FinancialTransaction.objects.filter(status='Successful').aggregate(total=Sum('amount'))['total'] or 0) + \
-                        (StudentRecharge.objects.filter(status='Successful').aggregate(total=Sum('amount'))['total'] or 0)
-    total_revenue = f"{int(total_revenue_val):,}" if total_revenue_val > 0 else "0"
+    settled_payments = FinancialTransaction.objects.filter(status='Successful')
+    total_revenue_val = settled_payments.aggregate(total=Sum('amount'))['total'] or 0
+    total_revenue = f"{total_revenue_val:,.2f}"
 
     recent_schools = School.objects.select_related('franchise').order_by('-id')[:5]
     recent_recharges = StudentRecharge.objects.select_related('student', 'school', 'plan').order_by('-created_at')[:5]
@@ -94,19 +101,18 @@ def dashboard(request):
     sub_rev_monthly = []
     rech_rev_monthly = []
     has_rev_data = False
-    now = timezone.now()
+    now = timezone.localdate()
     for i in range(11, -1, -1):
-        m_date = (now.replace(day=1) - timedelta(days=i * 28)).replace(day=1)
-        m_label = m_date.strftime("%b")
-        month_cats.append(m_label)
-        s_rev = FinancialTransaction.objects.filter(
-            status='Successful', created_at__year=m_date.year, created_at__month=m_date.month
-        ).aggregate(tot=Sum('amount'))['tot'] or 0
-        r_rev = StudentRecharge.objects.filter(
-            status='Successful', created_at__year=m_date.year, created_at__month=m_date.month
-        ).aggregate(tot=Sum('amount'))['tot'] or 0
-        sub_rev_monthly.append(int(s_rev))
-        rech_rev_monthly.append(int(r_rev))
+        year, offset = divmod(now.year * 12 + now.month - 1 - i, 12)
+        month = offset + 1
+        month_cats.append(now.replace(year=year, month=month, day=1).strftime('%b'))
+        totals = settled_payments.filter(created_at__year=year, created_at__month=month).aggregate(
+            recharges=Sum('amount', filter=Q(category='Student Recharge'), default=0),
+            other=Sum('amount', filter=~Q(category='Student Recharge'), default=0),
+        )
+        s_rev, r_rev = totals['other'], totals['recharges']
+        sub_rev_monthly.append(float(s_rev))
+        rech_rev_monthly.append(float(r_rev))
         if s_rev > 0 or r_rev > 0:
             has_rev_data = True
 
@@ -191,6 +197,7 @@ def schools_list(request):
     return render(request, 'super-admin/schools/list.html', context)
 
 
+@transaction.atomic
 def school_add(request):
     """Super Admin: Provision and register a new campus tenant."""
     if request.method == "POST":
@@ -217,6 +224,17 @@ def school_add(request):
         except ValidationError as exc:
             return invalid_form(exc)
         status = "Active" if request.POST.get('activate_immediately') else "Suspended"
+        admin_username = request.POST.get('username', '').strip() or f"admin_{code.lower().replace('-', '_')}"
+        admin_password = request.POST.get('password', '')
+        admin_email = request.POST.get('admin_email', '').strip() or f"admin@{code.lower()}.edu"
+        admin_name = request.POST.get('admin_name', 'Campus Administrator').strip()
+        if User.objects.filter(username__iexact=admin_username).exists():
+            return HttpResponseBadRequest('That username is already assigned. Choose a new username.')
+        admin_user = User(username=admin_username, email=admin_email, first_name=admin_name[:150])
+        try:
+            validate_portal_password(admin_password, admin_user)
+        except ValidationError as exc:
+            return invalid_form(exc)
 
         school = School.objects.create(
             code=code,
@@ -253,42 +271,14 @@ def school_add(request):
             subscription_status="Active"
         )
 
-        # Create or update School Administrator login credentials
-        admin_username = request.POST.get('username', '').strip()
-        admin_password = request.POST.get('password', '').strip() or '12345'
-        admin_email = request.POST.get('admin_email', '').strip() or f"admin@{code.lower()}.edu"
-        admin_name = request.POST.get('admin_name', 'Campus Administrator').strip()
-
-        if not admin_username:
-            admin_username = f"admin_{code.lower().replace('-', '_')}"
-
-        admin_user = User.objects.filter(username__iexact=admin_username).first()
-        if not admin_user:
-            admin_user = User.objects.create_user(
-                username=admin_username,
-                email=admin_email,
-                password=admin_password,
-                first_name=admin_name
-            )
-        else:
-            admin_user.email = admin_email
-            if admin_password:
-                admin_user.set_password(admin_password)
-            admin_user.save()
-
-        SchoolAdminProfile.objects.update_or_create(
+        admin_user.set_password(admin_password)
+        admin_user.save()
+        SchoolAdminProfile.objects.create(
             user=admin_user,
-            defaults={
-                "school": school,
-                "admin_id": f"ADM-{school.code}",
-                "name": admin_name,
-                "email": admin_email,
-                "phone": request.POST.get('admin_phone', ''),
-                "designation": "Campus Principal / Administrator",
-                "status": "Active"
-            }
+            school=school, admin_id=f'ADM-{school.code}', name=admin_name, email=admin_email,
+            phone=request.POST.get('admin_phone', ''), designation='Campus Principal / Administrator', status='Active',
         )
-
+        log_admin_action(request, 'CREATE', 'School', school.code, f'Created school {school.name} and its administrator.')
         return redirect('source2destination:super_admin_schools_list')
 
     # GET request
@@ -299,6 +289,7 @@ def school_add(request):
     return render(request, 'super-admin/schools/add.html', context)
 
 
+@transaction.atomic
 def school_edit(request, school_id=None):
     """Super Admin: Edit campus profile and configuration."""
     target_id = school_id or request.GET.get('id')
@@ -391,52 +382,29 @@ def school_edit(request, school_id=None):
             else:
                 school.active_students = school.enrolled_students
 
-        # Handle password & username update for school administrator
-        school_pwd = request.POST.get('school_admin_password', '').strip()
+        school_pwd = request.POST.get('school_admin_password', '')
         school_uname = request.POST.get('school_admin_username', '').strip()
-        admin_prof = SchoolAdminProfile.objects.filter(school=school).select_related('user').first()
         if school_pwd or school_uname:
-            if not admin_prof:
-                uname = school_uname or school.code.lower()
-                u = User.objects.filter(username=uname).first()
-                if not u:
-                    u = User.objects.create_user(username=uname, email=school.admin_email, password=school_pwd or "12345")
-                elif school_pwd:
-                    u.set_password(school_pwd)
-                    u.save()
-                admin_prof = SchoolAdminProfile.objects.create(
-                    user=u,
-                    school=school,
-                    admin_id=f"ADM-{school.code.split('-')[-1] if '-' in school.code else school.id}",
-                    name=school.admin_name,
-                    email=school.admin_email,
-                    phone=school.admin_phone,
-                    designation="Principal / School Administrator",
-                    status="Active"
-                )
+            profile = SchoolAdminProfile.objects.filter(school=school).select_related('user').first()
+            user = profile.user if profile else None
+            try:
+                user = save_school_admin_login(user, school_uname or (user.username if user else school.code.lower()),
+                                               school_pwd, school.admin_email)
+            except ValidationError as exc:
+                return invalid_form(exc)
+            if profile:
+                if profile.user_id != user.pk:
+                    profile.user = user
+                    profile.save(update_fields=['user'])
             else:
-                u = admin_prof.user
-                if not u:
-                    uname = school_uname or school.code.lower()
-                    u = User.objects.filter(username=uname).first()
-                    if not u:
-                        u = User.objects.create_user(username=uname, email=school.admin_email, password=school_pwd or "12345")
-                    elif school_pwd:
-                        u.set_password(school_pwd)
-                        u.save()
-                    admin_prof.user = u
-                    admin_prof.save(update_fields=['user'])
-                else:
-                    if school_uname and school_uname != u.username:
-                        if not User.objects.filter(username=school_uname).exclude(pk=u.pk).exists():
-                            u.username = school_uname
-                    if school_pwd:
-                        u.set_password(school_pwd)
-                    if school.admin_email and u.email != school.admin_email:
-                        u.email = school.admin_email
-                    u.save()
+                SchoolAdminProfile.objects.create(
+                    user=user, school=school, admin_id=f'ADM-{school.code}',
+                    name=school.admin_name, email=school.admin_email, phone=school.admin_phone,
+                    designation='Principal / School Administrator', status='Active',
+                )
 
         school.save()
+        log_admin_action(request, 'UPDATE', 'School', school.code, f'Updated school {school.name}.')
         return redirect(f"/super-admin/schools/details.html?id={school.code}")
 
     franchises = Franchise.objects.filter(status='Active').order_by('name')
@@ -475,6 +443,7 @@ def school_details(request, school_id=None):
     return render(request, 'super-admin/schools/details.html', context)
 
 
+@transaction.atomic
 def calling_duration(request):
     """Super Admin: View & edit platform-wide calling duration ceilings."""
     rule = get_global_duration_rule()
@@ -490,6 +459,8 @@ def calling_duration(request):
     ) if policy_school else None
     if policy_post and policy_form.is_valid():
         policy_form.save()
+        log_admin_action(request, 'POLICY_OVERRIDE', 'Calling Policy', policy_school.code,
+                         f'Updated the calling and billing policy for {policy_school.name}.')
         messages.success(request, 'School calling policy saved.')
         return redirect(f'{request.path}?school={policy_school.pk}')
 
@@ -508,6 +479,7 @@ def calling_duration(request):
         except ValidationError as exc:
             return invalid_form(exc)
         rule.save()
+        log_admin_action(request, 'POLICY_OVERRIDE', 'Calling Duration', 'global', 'Updated platform call limits.')
         return redirect('/super-admin/calling-duration/index.html')
 
     context = {
@@ -516,6 +488,7 @@ def calling_duration(request):
     return render(request, 'super-admin/calling-duration/index.html', context)
 
 
+@transaction.atomic
 def calling_schedules(request):
     """Manage persisted global baselines and individual school overrides."""
     from django.shortcuts import get_object_or_404
@@ -529,7 +502,9 @@ def calling_schedules(request):
     form = None
     if request.method == 'POST':
         if request.POST.get('action') == 'delete' and instance:
+            rule_id, rule_name = instance.pk, instance.name
             instance.delete()
+            log_admin_action(request, 'DELETE', 'Calling Schedule', rule_id, f'Deleted calling window {rule_name}.')
             messages.success(request, 'Calling window deleted.')
             return redirect(request.get_full_path())
         form = ScheduleRuleForm(request.POST, instance=instance)
@@ -537,12 +512,15 @@ def calling_schedules(request):
             rule = form.save(commit=False)
             rule.school = school
             rule.save()
+            log_admin_action(request, 'UPDATE' if instance else 'CREATE', 'Calling Schedule', rule.pk,
+                             f'Saved calling window {rule.name} for {school.name if school else "all schools"}.')
             messages.success(request, 'Calling schedule saved and published.')
             return redirect(request.get_full_path())
     context = {'schools': schools, 'school': school, **schedule_context(school, form)}
     return render(request, 'super-admin/calling-schedules/index.html', context)
 
 
+@transaction.atomic
 def validity_rules(request):
     """Super Admin: Global student validity and expiration rules."""
     rule = get_global_validity_rule()
@@ -557,6 +535,7 @@ def validity_rules(request):
         rule.preserve_unused_minutes = ('preserve_unused' in request.POST) or (request.POST.get('preserve_unused_minutes') == 'on')
         rule.auto_suspend_on_expiry = ('auto_suspend' in request.POST) or (request.POST.get('auto_suspend_on_expiry') == 'on')
         rule.save()
+        log_admin_action(request, 'POLICY_OVERRIDE', 'Validity Rules', 'global', 'Updated student validity rules.')
         return redirect('/super-admin/validity/rules.html')
 
     context = {
@@ -565,10 +544,17 @@ def validity_rules(request):
     return render(request, 'super-admin/validity/rules.html', context)
 
 
+@transaction.atomic
 def validity_extend_student(request):
-    return extend_student_validity(request, Student.objects.all())
+    response = extend_student_validity(request, Student.objects.all())
+    if response.status_code == 200:
+        result = json.loads(response.content)
+        log_admin_action(request, 'UPDATE', 'Student Validity', result['student_code'],
+                         f'Extended validity through {result["new_expiry"]}.')
+    return response
 
 
+@transaction.atomic
 def validity_overview(request):
     """Super Admin: Monitor student calling accounts validity & bulk extension."""
     if request.method == "POST":
@@ -581,9 +567,11 @@ def validity_overview(request):
         if len(reason) > 255:
             return HttpResponseBadRequest('The extension reason can contain up to 255 characters.')
         try:
-            ValidityService.bulk_extend(school, days, reason)
+            count = ValidityService.bulk_extend(school, days, reason)
         except OverflowError:
             return HttpResponseBadRequest('The extension would exceed the valid date range.')
+        log_admin_action(request, 'UPDATE', 'School Validity', school.code,
+                         f'Extended validity by {days} days for {count} student accounts.')
         return redirect('/super-admin/validity/overview.html')
 
     students_qs = Student.objects.select_related('school').order_by('-id')
@@ -633,6 +621,7 @@ def validity_overview(request):
     return render(request, 'super-admin/validity/overview.html', context)
 
 
+@transaction.atomic
 def recharges_overview(request):
     """Super Admin: Dual Calling & Recharge Plans catalog and direct student allocation."""
     if request.method == "POST":
@@ -648,15 +637,18 @@ def recharges_overview(request):
                 messages.error(request, str(exc))
             else:
                 messages.success(request, f'Recharge request status: {item.status}.')
-                log_admin_action(request.user.username, 'UPDATE', 'Franchise Credit', str(item.request_id),
+                log_admin_action(request, 'UPDATE', 'Franchise Credit', str(item.request_id),
                                  f'Recharge request status: {item.status}.')
             return redirect(request.path)
         if action == 'disable_plan':
             plan = get_object_or_404(RechargePlan, code=request.POST.get('plan_code'))
             plan.status = 'Draft'
             plan.save(update_fields=['status'])
+            log_admin_action(request, 'UPDATE', 'Recharge Plan', plan.code, 'Disabled calling plan.')
             messages.success(request, 'Plan disabled.')
             return redirect(request.path)
+        if action != 'allocate':
+            return HttpResponseBadRequest('Select a recharge action.')
 
         plan_code = (request.POST.get('plan') or '').strip()
         target_code = (request.POST.get('target_code') or '').strip()
@@ -665,16 +657,22 @@ def recharges_overview(request):
         try:
             if not student:
                 raise ValueError('Select a student.')
-            RechargeService.process_recharge(
-                student, plan=plan, amount=None if plan else request.POST.get('amount'),
+            plan_type = plan.plan_type if plan else request.POST.get('plan_type') or student.school.billing_plan_type
+            complimentary = plan_type == 'validity'
+            recharge = RechargeService.process_recharge(
+                student, plan=plan, amount=None if plan or complimentary else request.POST.get('amount'),
                 validity_days=request.POST.get('validity_days'),
-                plan_type=None if plan else request.POST.get('plan_type'),
+                plan_type=plan_type,
                 payment_mode='Super Admin Direct Allocation',
+                complimentary=complimentary,
             )
         except ValueError as exc:
             messages.error(request, str(exc))
         else:
-            messages.success(request, 'Recharge applied.')
+            change = f'{recharge.validity_days_added} days of validity' if complimentary else f'{recharge.seconds_added} seconds of calling credit'
+            log_admin_action(request, 'CREATE', 'Recharge Allocation', recharge.recharge_id,
+                             f'Allocated {change} to {student.code}.')
+            messages.success(request, 'Validity extended without collecting payment.' if complimentary else 'Calling credit applied.')
         return redirect(request.path)
 
     plans = RechargePlan.objects.select_related('school').all().order_by('plan_type', 'price')
@@ -689,6 +687,7 @@ def recharges_overview(request):
     return render(request, 'super-admin/recharges/overview.html', context)
 
 
+@transaction.atomic
 def recharge_create_plan(request):
     """Super Admin: Create or edit Validity-Based or Pay-Per-Minute calling & recharge plan."""
     plan_code = request.GET.get('plan')
@@ -706,6 +705,7 @@ def recharge_create_plan(request):
         ) else 0
         item.badge_text = '5-MIN CUT-OFF' if validity else 'PAY-PER-MINUTE'
         item.save()
+        log_admin_action(request, 'UPDATE' if plan else 'CREATE', 'Recharge Plan', item.code, f'Saved calling plan {item.name}.')
         return redirect('/super-admin/recharges/overview.html')
 
     return render(request, 'super-admin/recharges/create-plan.html', {'form': form, 'plan': plan})
@@ -713,7 +713,7 @@ def recharge_create_plan(request):
 
 def recharge_history(request):
     """Super Admin: Global recharge ledger."""
-    recharges_qs = StudentRecharge.objects.select_related('student', 'school', 'plan').order_by('-created_at')
+    recharges_qs = StudentRecharge.objects.select_related('student', 'school', 'plan', 'financial_transaction').order_by('-created_at')
 
     recharges_data = [
         {
@@ -724,9 +724,11 @@ def recharge_history(request):
             "school": r.school.name,
             "planName": r.plan_name_cache,
             "minutesAdded": r.minutes_added,
+            "secondsAdded": r.seconds_added,
             "validityDays": r.validity_days_added,
-            "amount": float(r.amount),
-            "status": r.status,
+            "amount": float(r.amount) if r.plan_type != 'validity' or r.payment_reference else None,
+            "status": 'Applied' if r.status == 'Successful' and not r.payment_reference else r.status,
+            "paymentStatus": 'Verified' if r.payment_reference and hasattr(r, 'financial_transaction') else 'No verified payment',
             "paymentMode": r.payment_mode,
             "voucherRef": r.voucher_ref,
         }
@@ -788,6 +790,7 @@ def franchises_list(request):
     return render(request, 'super-admin/franchises/list.html', context)
 
 
+@transaction.atomic
 def franchise_add(request):
     """
     Super Admin: Onboard a new Regional Franchise Partner & Territory License.
@@ -811,7 +814,7 @@ def franchise_add(request):
             code = f"FRN-{Franchise.objects.count() + 101}"
 
         franchise_username = request.POST.get('username', '').strip()
-        franchise_password = request.POST.get('password', '').strip() or '12345'
+        franchise_password = request.POST.get('password', '')
         if not franchise_username:
             franchise_username = f"franchise_{code.lower().replace('-', '_')}"
 
@@ -819,13 +822,16 @@ def franchise_add(request):
             return HttpResponseBadRequest('That username is already assigned. Choose a new username.')
         if Franchise.objects.filter(code=code).exists():
             return HttpResponseBadRequest('That franchise code is already assigned.')
+        franchise_user = User(username=franchise_username, email=email, first_name=(partner_contact or name)[:150])
+        try:
+            validate_portal_password(franchise_password, franchise_user)
+        except ValidationError as exc:
+            return invalid_form(exc)
 
         try:
             with transaction.atomic():
-                franchise_user = User.objects.create_user(
-                    username=franchise_username, email=email, password=franchise_password,
-                    first_name=partner_contact or name,
-                )
+                franchise_user.set_password(franchise_password)
+                franchise_user.save()
                 franchise = Franchise.objects.create(
                     code=code, name=name, partner_contact=partner_contact, email=email,
                     phone=phone, territory=territory, commission_rate=commission_rate,
@@ -835,7 +841,7 @@ def franchise_add(request):
             return HttpResponseBadRequest('The franchise or login could not be created. Check the code and username.')
 
         log_admin_action(
-            actor="Super Admin",
+            request,
             action_type="CREATE",
             domain="Franchise",
             target_id=franchise.code,
@@ -846,6 +852,7 @@ def franchise_add(request):
     return render(request, 'super-admin/franchises/add.html')
 
 
+@transaction.atomic
 def franchise_edit(request):
     """
     Super Admin: Edit Franchise Partner details, territory boundary & commission %.
@@ -877,7 +884,7 @@ def franchise_edit(request):
         franchise.save()
 
         log_admin_action(
-            actor="Super Admin",
+            request,
             action_type="UPDATE",
             domain="Franchise",
             target_id=franchise.code,
@@ -986,6 +993,7 @@ def school_admins_list(request):
     return render(request, 'super-admin/school-admins/list.html', context)
 
 
+@transaction.atomic
 def school_admin_add(request):
     """
     Super Admin: Provision a new Campus Principal / Administrator.
@@ -999,14 +1007,14 @@ def school_admin_add(request):
         school_code = request.POST.get('school_id', '').strip()
         require_mfa = request.POST.get('require_mfa') in ['on', 'true', '1']
 
-        school = School.objects.filter(Q(code=school_code) | Q(name__icontains=school_code)).first() or schools.first()
-        if not school:
-            return HttpResponseBadRequest("No valid campus found for assignment.")
+        school = get_object_or_404(schools, code=school_code)
+        try:
+            email = forms.EmailField().clean(email)
+            user = save_school_admin_login(None, email, request.POST.get('password', ''), email)
+        except ValidationError as exc:
+            return invalid_form(exc)
 
-        admin_id = f"ADM-{SchoolAdminProfile.objects.count() + 101}"
-
-        # Create or update corresponding User account
-        user, _ = User.objects.get_or_create(username=email, defaults={'email': email, 'first_name': name})
+        admin_id = f'ADM-{uuid.uuid4().hex[:12].upper()}'
 
         profile = SchoolAdminProfile.objects.create(
             user=user,
@@ -1021,7 +1029,7 @@ def school_admin_add(request):
         )
 
         log_admin_action(
-            actor="Super Admin",
+            request,
             action_type="CREATE",
             domain="SchoolAdmin",
             target_id=profile.admin_id,
@@ -1032,16 +1040,14 @@ def school_admin_add(request):
     return render(request, 'super-admin/school-admins/add.html', {"schools": schools})
 
 
+@transaction.atomic
 def school_admin_edit(request):
     """
     Super Admin: Edit Campus Administrator profile & assignment.
     """
     admin_id = request.GET.get('id', '') or request.POST.get('id', '')
-    profile = SchoolAdminProfile.objects.filter(Q(admin_id=admin_id) | Q(pk=admin_id if admin_id.isdigit() else 0)).first()
+    profile = scoped_record(SchoolAdminProfile.objects.select_related('user', 'school'), admin_id, 'admin_id')
     schools = School.objects.all().order_by('name')
-
-    if not profile:
-        profile = SchoolAdminProfile.objects.first()
 
     if request.method == 'POST' and profile:
         profile.name = request.POST.get('name', profile.name).strip()
@@ -1049,47 +1055,29 @@ def school_admin_edit(request):
         profile.email = request.POST.get('email', profile.email).strip()
         profile.phone = request.POST.get('phone', profile.phone).strip()
 
-        school_name = request.POST.get('school', '')
-        if school_name:
-            sch = School.objects.filter(Q(name__icontains=school_name) | Q(code=school_name)).first()
-            if sch:
-                profile.school = sch
+        school_code = request.POST.get('school', '').strip()
+        if school_code:
+            profile.school = get_object_or_404(schools, code=school_code)
 
         status = request.POST.get('status', 'Active')
         profile.status = 'Active' if status in ['Active', 'active'] else 'Deactivated'
 
-        # Manage Portal Credentials & Password
-        new_password = request.POST.get('password', '').strip()
+        new_password = request.POST.get('password', '')
         new_username = request.POST.get('username', '').strip()
-
         admin_user = profile.user
-        if not admin_user and (new_username or profile.email):
-            fallback_uname = new_username or profile.email.split('@')[0] or f"school_{profile.admin_id.lower()}"
-            admin_user = User.objects.filter(username=fallback_uname).first()
-            if not admin_user and profile.email:
-                admin_user = User.objects.filter(email__iexact=profile.email).first()
-            if not admin_user:
-                admin_user = User.objects.create_user(
-                    username=fallback_uname,
-                    email=profile.email,
-                    password=new_password or "12345"
+        if admin_user or new_username or new_password:
+            default_username = admin_user.username if admin_user else profile.email
+            try:
+                profile.user = save_school_admin_login(
+                    admin_user, new_username or default_username, new_password, profile.email,
                 )
-            profile.user = admin_user
-
-        if admin_user:
-            if new_username and new_username != admin_user.username:
-                if not User.objects.filter(username=new_username).exclude(pk=admin_user.pk).exists():
-                    admin_user.username = new_username
-            if new_password:
-                admin_user.set_password(new_password)
-            if profile.email and admin_user.email != profile.email:
-                admin_user.email = profile.email
-            admin_user.save()
+            except ValidationError as exc:
+                return invalid_form(exc)
 
         profile.save()
 
         log_admin_action(
-            actor="Super Admin",
+            request,
             action_type="UPDATE",
             domain="SchoolAdmin",
             target_id=profile.admin_id,
@@ -1155,23 +1143,27 @@ def devices_list(request):
     Super Admin: Fleet-wide Android Enterprise Kiosk Registry.
     """
     devices_qs = KioskDevice.objects.select_related('school').order_by('device_id')
+    enrolled_qs = devices_qs.exclude(api_token_digest='')
     total_terminals = devices_qs.count()
-    online_count = devices_qs.filter(status='Online').count()
+    online_count = enrolled_qs.filter(status='Online').count()
     online_percent = round((online_count / total_terminals * 100), 1) if total_terminals > 0 else 0.0
-    compliant_count = devices_qs.filter(kiosk_mode_locked=True).count()
+    compliant_count = enrolled_qs.filter(kiosk_mode_locked=True).count()
     tamper_blocked_count = devices_qs.filter(status='Maintenance').count()
 
     devices_data = [
         {
             "id": d.device_id,
             "deviceName": d.name,
-            "serialNumber": d.serial_number or d.device_id,
+            "serialNumber": d.serial_number or "",
+            "hardwareModel": d.hardware_model or "",
+            "allowedGender": d.allowed_gender,
+            "genderLabel": "Male Only" if d.allowed_gender == "Male" else ("Female Only" if d.allowed_gender == "Female" else "All Genders"),
             "school": d.school.name,
             "wingLocation": f"{d.hostel_block} · {d.assigned_wing}",
-            "enrollmentStatus": "Android Enterprise",
-            "kioskCompliance": "Compliant" if d.kiosk_mode_locked else "Policy Update Pending",
-            "onlineStatus": d.status,
-            "lastHeartbeat": d.last_heartbeat.strftime("%Y-%m-%d %H:%M"),
+            "enrollmentStatus": "Enrolled" if d.api_token_digest else "Pending Enrollment",
+            "kioskCompliance": "Compliant" if (d.api_token_digest and d.kiosk_mode_locked) else "Policy Update Pending",
+            "onlineStatus": "Maintenance" if d.status == "Maintenance" else (d.status if d.api_token_digest else "Offline"),
+            "lastHeartbeat": d.last_heartbeat.strftime("%Y-%m-%d %H:%M") if (d.last_heartbeat and d.api_token_digest) else "Awaiting enrollment",
             "status": "Active" if d.status != "Maintenance" else "Blocked"
         }
         for d in devices_qs
@@ -1189,26 +1181,47 @@ def devices_list(request):
     return render(request, 'super-admin/devices/list.html', context)
 
 
+class DeviceRegistrationForm(forms.Form):
+    deviceName = forms.CharField(label='Terminal Label / Booth Name', max_length=128)
+    school = forms.ModelChoiceField(label='Assigned School', queryset=School.objects.none(), to_field_name='code')
+    allowed_gender = forms.ChoiceField(label='Gender Service Policy', choices=KioskDevice.GENDER_CHOICES)
+    policy = forms.ChoiceField(label='Kiosk Profile', choices=KioskDevice.POLICY_CHOICES)
+    wingLocation = forms.CharField(label='Hostel Wing', max_length=128, required=False)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['school'].queryset = School.objects.filter(status='Active').order_by('name')
+        self.fields['school'].empty_label = 'Select an active school'
+        for field in self.fields.values():
+            field.widget.attrs['class'] = 's2d-select' if isinstance(field.widget, forms.Select) else 's2d-input'
+
+
 @transaction.atomic
 def device_register(request):
     """
     Super Admin: Provision, register, or reassign an Android Enterprise Kiosk.
+    Hardware telemetry (model, manufacturer, OS, serial, app version) is populated by the device during enrollment/heartbeat.
     """
-    schools = School.objects.all().order_by('name')
     device_id = request.GET.get('id', '') or request.POST.get('device_id', '')
     device = get_object_or_404(KioskDevice.objects.select_for_update(), device_id=device_id) if device_id else None
-
-    if request.method == 'POST':
-        name = request.POST.get('deviceName', '').strip() or request.POST.get('name', '').strip()
-        serial = request.POST.get('serialNumber', '').strip()
-        imei = request.POST.get('imei', '').strip()
-        school_code = request.POST.get('school', '').strip()
-        wing = request.POST.get('wingLocation', 'Main Hostel Wing').strip()
-        raw_gender = (request.POST.get('allowed_gender') or 'All').strip().lower()
-        allowed_gender = 'Male' if raw_gender == 'male' else ('Female' if raw_gender == 'female' else 'All')
-
-        school = get_object_or_404(schools.filter(status='Active'), code=school_code)
-
+    initial = {
+        'policy': device.policy_profile if device and device.policy_profile else 'dedicated',
+        'allowed_gender': device.allowed_gender if device else 'All',
+        'school': device.school.code if device else None,
+        'deviceName': device.name if device else '',
+        'wingLocation': device.assigned_wing if device else '',
+    }
+    is_post = request.method == 'POST'
+    data = request.POST.copy() if is_post else None
+    if is_post:
+        for field in ('policy', 'allowed_gender'):
+            data.setdefault(field, initial[field])
+    form = DeviceRegistrationForm(data, initial=initial)
+    if is_post and form.is_valid():
+        values = form.cleaned_data
+        school = values['school']
+        wing = values['wingLocation'] or 'Main Hostel Wing'
+        previous_gender = device.allowed_gender if device else None
         if device:
             if school.pk != device.school_id:
                 revoke_device_credentials(device)
@@ -1219,26 +1232,34 @@ def device_register(request):
                 device.status = 'Offline'
                 device.kiosk_mode_locked = False
                 DeviceAssignment.objects.filter(device=device, status='Active').update(status='Released')
-            device.school = school
-            device.name = name or device.name
-            device.serial_number = serial or device.serial_number
-            device.imei = imei or device.imei
-            device.assigned_wing = wing
-            device.allowed_gender = allowed_gender
-            device.save()
+            elif previous_gender != values['allowed_gender'] and values['allowed_gender'] in ('Male', 'Female'):
+                mismatched = list(
+                    device.assigned_students.exclude(gender__iexact=values['allowed_gender']).values_list('pk', flat=True)
+                )
+                if mismatched:
+                    device.assigned_students.remove(*mismatched)
+                    DeviceAssignment.objects.filter(device=device, student_id__in=mismatched, status='Active').update(status='Released')
+                if device.assigned_student_id and (device.assigned_student.gender or '').casefold() != values['allowed_gender'].casefold():
+                    device.assigned_student = None
+                if not device.assigned_students.exists() and not device.assigned_student_id:
+                    device.assignment_type = 'Shared'
+                Student.objects.filter(session_device_id=device.device_id).update(
+                    active_session_token=None, session_started_at=None, session_device_id='',
+                )
             action_type = "UPDATE"
         else:
-            new_id = f"DEV-{uuid.uuid4().hex[:12].upper()}"
-            device = KioskDevice.objects.create(
-                device_id=new_id, school=school, name=name or f"Hostel Booth {new_id}",
-                serial_number=serial, imei=imei, hostel_block=wing, assigned_wing=wing,
-                assignment_type='Shared', allowed_gender=allowed_gender, status='Offline',
-                kiosk_mode_locked=False,
-            )
+            device = KioskDevice(device_id=f'DEV-{uuid.uuid4().hex[:12].upper()}', status='Offline',
+                                 assignment_type='Shared', kiosk_mode_locked=False)
             action_type = "CREATE"
+        device.school = school
+        device.name = values['deviceName']
+        device.policy_profile = values['policy']
+        device.assigned_wing = device.hostel_block = wing
+        device.allowed_gender = values['allowed_gender']
+        device.save()
 
         log_admin_action(
-            actor="Super Admin",
+            request,
             action_type=action_type,
             domain="KioskDevice",
             target_id=device.device_id,
@@ -1246,21 +1267,11 @@ def device_register(request):
         )
         return redirect(f'/super-admin/devices/details.html?id={device.device_id}')
 
-    device_dict = {
-        "id": device.device_id if device else "",
-        "deviceName": device.name if device else "",
-        "serialNumber": device.serial_number if device else "",
-        "imei": device.imei if device else "",
-        "school": device.school.code if device else "",
-        "wingLocation": device.assigned_wing if device else "",
-        "status": device.status if device else "Online"
-    }
-
     return render(request, 'super-admin/devices/register.html', {
-        "schools": schools,
-        "device": device,
-        "device_json": json.dumps(device_dict)
-    })
+        'device': device,
+        'terminal_fields': [form['deviceName']],
+        'allocation_fields': [form[key] for key in ('school', 'allowed_gender', 'policy', 'wingLocation')],
+    }, status=400 if is_post else 200)
 
 
 def device_details(request):
@@ -1271,29 +1282,45 @@ def device_details(request):
     device = get_object_or_404(KioskDevice.objects.select_related('school'), device_id=device_id)
 
     device_dict = {
-        "id": device.device_id if device else "DEV-7701",
-        "deviceName": device.name if device else "North Hall Booth 1",
-        "serialNumber": device.serial_number if device else "SN-7701-S2D",
-        "imei": device.imei if device else "864298031234567",
-        "school": device.school.name if device else "Doon Valley Residential Academy",
-        "wingLocation": device.assigned_wing if device else "North Wing",
-        "onlineStatus": device.status if device else "Online",
-        "batteryLevel": f"{device.battery_level}%" if device else "95%",
-        "signalStrength": device.signal_strength if device else "4G LTE (-78 dBm)",
-        "appVersion": device.app_version if (device and device.app_version) else "",
-        "lastHeartbeat": device.last_heartbeat.strftime("%Y-%m-%d %H:%M") if device else "Just now"
+        "id": device.device_id,
+        "deviceName": device.name,
+        "serialNumber": device.serial_number or "",
+        "hardwareModel": device.hardware_model or "",
+        "manufacturer": device.manufacturer or "",
+        "osVersion": device.os_version or "",
+        "school": device.school.name,
+        "wingLocation": device.assigned_wing,
+        "onlineStatus": device.status,
+        "batteryLevel": f"{device.battery_level}%" if device.battery_level is not None else "Not reported",
+        "signalStrength": device.signal_strength or "Not reported",
+        "lastHeartbeat": device.last_heartbeat.strftime("%Y-%m-%d %H:%M") if device.last_heartbeat else "Not reported"
     }
 
     recent_calls = CallRecord.objects.filter(
         Q(device_id=device.name) | Q(device_id=device.device_id), school_id=device.school_id
     ).order_by('-start_time')[:10] if device else []
+    assigned_students = device.assigned_students.filter(school=device.school).order_by('name')
 
     context = {
         "device": device,
         "device_json": json.dumps(device_dict),
-        "recent_calls": recent_calls
+        "recent_calls": recent_calls,
+        "assigned_students": assigned_students,
     }
     return render(request, 'super-admin/devices/details.html', context)
+
+
+def _delete_kiosk_devices(request, devices):
+    device_ids = [d.device_id for d in devices]
+    Student.objects.filter(session_device_id__in=device_ids).update(
+        active_session_token=None, session_started_at=None, session_device_id='',
+    )
+    for device in devices:
+        log_admin_action(
+            request, 'DELETE', 'KioskDevice', device.device_id,
+            f'Deleted kiosk device {device.name} ({device.device_id}).',
+        )
+    KioskDevice.objects.filter(pk__in=[d.pk for d in devices]).delete()
 
 
 @transaction.atomic
@@ -1304,11 +1331,14 @@ def device_admin_action(request):
         KioskDevice.objects.select_for_update(), device_id=request.POST.get('device_id'),
     )
     action = request.POST.get('action')
+    if action == 'delete':
+        _delete_kiosk_devices(request, [device])
+        return redirect('/super-admin/devices/list.html')
     if action == 'issue_enrollment':
         if not device_enabled(device):
             return HttpResponseBadRequest('Allow enrollment before issuing a token.')
         token = issue_enrollment_token(device)
-        log_admin_action(request.user.username, 'UPDATE', 'KioskDevice', device.device_id,
+        log_admin_action(request, 'UPDATE', 'KioskDevice', device.device_id,
                          'Issued a one-time kiosk enrollment credential.')
         response = render(request, 'super-admin/devices/enrollment.html', {'device': device, 'token': token})
         response['Cache-Control'] = 'no-store'
@@ -1323,9 +1353,30 @@ def device_admin_action(request):
         return HttpResponseBadRequest('Invalid device action.')
 
     device.save(update_fields=['status'])
-    log_admin_action(request.user.username, 'UPDATE', 'KioskDevice', device.device_id,
+    log_admin_action(request, 'UPDATE', 'KioskDevice', device.device_id,
                      f'Changed kiosk status to {device.status}.')
     return redirect(f'/super-admin/devices/details.html?id={device.device_id}')
+
+
+@transaction.atomic
+def device_delete(request):
+    """Super Admin: Permanently delete one or more kiosk devices."""
+    if request.method != 'POST':
+        return JsonResponse({'error': 'POST_REQUIRED'}, status=405)
+    data = _parse_admin_post_data(request)
+    values = data.get('ids') if isinstance(data.get('ids'), list) else [data.get('device_id') or data.get('id')]
+    targets = [str(x).strip() for x in (values or []) if x is not None and str(x).strip()]
+    if not targets:
+        return JsonResponse({'error': 'DEVICE_NOT_FOUND'}, status=404)
+
+    devices = list(KioskDevice.objects.select_for_update().filter(device_id__in=targets))
+    if len(devices) != len(set(targets)):
+        return JsonResponse({'error': 'DEVICE_NOT_FOUND'}, status=404)
+
+    _delete_kiosk_devices(request, devices)
+    if request.headers.get('X-Requested-With') == 'XMLHttpRequest' or request.content_type == 'application/json':
+        return JsonResponse({'status': 'success', 'deleted': len(devices)})
+    return redirect('/super-admin/devices/list.html')
 
 
 # --- Subscriptions & Payments ---
@@ -1382,6 +1433,7 @@ class SubscriptionContractForm(forms.Form):
     )
 
 
+@transaction.atomic
 def subscription_create(request):
     """Create or edit a campus subscription contract."""
     schools = School.objects.all().order_by('name')
@@ -1439,7 +1491,7 @@ def subscription_create(request):
         else:
             subscription.save(update_fields=updated_fields)
         log_admin_action(
-            actor=request.user.username, action_type=action, domain='CampusSubscription',
+            request, action_type=action, domain='CampusSubscription',
             target_id=subscription.subscription_id,
             description=f'Saved {subscription.plan_name} for {school.name} (₹{subscription.contract_value:,.2f}).',
         )
@@ -1459,10 +1511,10 @@ def payments_overview(request):
     pending_val = txns_qs.filter(status='Pending').aggregate(t=Sum('amount'))['t'] or 0
     failed_val = txns_qs.filter(status='Failed').aggregate(t=Sum('amount'))['t'] or 0
     refunded_val = txns_qs.filter(status='Refunded').aggregate(t=Sum('amount'))['t'] or 0
-    settled_volume = f"₹{int(settled_val):,}" if settled_val > 0 else "₹0"
-    pending_volume = f"₹{int(pending_val):,}" if pending_val > 0 else "₹0"
-    failed_volume = f"₹{int(failed_val):,}" if failed_val > 0 else "₹0"
-    refunded_volume = f"₹{int(refunded_val):,}" if refunded_val > 0 else "₹0" 
+    settled_volume = f"₹{settled_val:,.2f}"
+    pending_volume = f"₹{pending_val:,.2f}"
+    failed_volume = f"₹{failed_val:,.2f}"
+    refunded_volume = f"₹{refunded_val:,.2f}"
 
     payments_data = [
         {
@@ -1626,6 +1678,7 @@ def export_reports_csv(request):
 
 # --- Platform Settings ---
 
+@transaction.atomic
 def settings_general(request):
     """
     Super Admin: Global Platform Governance & Operator Identity Settings.
@@ -1652,7 +1705,7 @@ def settings_general(request):
                 request.user.save(update_fields=user_updates)
 
         log_admin_action(
-            actor=getattr(request.user, 'username', 'Super Admin'),
+            request,
             action_type="UPDATE",
             domain="PlatformSettings",
             target_id="general",
@@ -1663,6 +1716,7 @@ def settings_general(request):
     return render(request, 'super-admin/settings/general.html', {"settings": settings})
 
 
+@transaction.atomic
 def settings_notifications(request):
     """
     Super Admin: SMS Gateway Config & Notification Policy Settings.
@@ -1683,7 +1737,7 @@ def settings_notifications(request):
         settings.save()
 
         log_admin_action(
-            actor=getattr(request.user, 'username', 'Super Admin'),
+            request,
             action_type="UPDATE",
             domain="Notifications",
             target_id="sms-gateway",
@@ -1711,7 +1765,7 @@ def settings_audit_logs(request):
             "module": a.target_domain,
             "action": a.description,
             "target": a.target_id,
-            "ipAddress": a.ip_address or "127.0.0.1",
+            "ipAddress": a.ip_address or "—",
             "severity": "Critical" if a.action_type in ["POLICY_OVERRIDE", "TERMINAL_LOCKDOWN", "DELETE"] else ("Warning" if a.action_type == "UPDATE" else "Info")
         }
         for a in logs_qs
@@ -1719,9 +1773,98 @@ def settings_audit_logs(request):
 
     context = {
         "audit_logs": logs_qs,
-        "audit_logs_json": json.dumps(audit_logs_data),
+        "audit_logs_data": audit_logs_data,
     }
     return render(request, 'super-admin/settings/audit-logs.html', context)
+
+
+@transaction.atomic
+def headquarters_roles(request):
+    if not request.user.is_superuser:
+        raise PermissionDenied('Only Super Admin accounts can manage roles.')
+
+    prefix = 'HQ: '
+    roles = Group.objects.filter(name__startswith=prefix).order_by('name')
+    role_id = request.GET.get('id')
+    role = scoped_record(roles, role_id, 'name') if role_id else None
+    staff = User.objects.filter(is_staff=True, is_superuser=False).order_by('username')
+    allowed_codes = {module.permission() for module in HEADQUARTERS_MODULES}
+    allowed_codes |= {module.permission(True) for module in HEADQUARTERS_MODULES if module.writable}
+
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        if action == 'delete':
+            if role is None:
+                raise Http404('Role not found.')
+            log_admin_action(request, 'DELETE', 'Headquarters Roles', role.pk, f'Deleted role {role.name}.')
+            role.delete()
+            messages.success(request, 'Role deleted.')
+            return redirect(request.path)
+        if action == 'create_staff':
+            if role is None:
+                raise Http404('Role not found.')
+            username = request.POST.get('username', '').strip()
+            password = request.POST.get('password', '')
+            user = User(username=username, is_staff=True)
+            try:
+                user._meta.get_field('username').clean(username, user)
+                validate_portal_password(password, user)
+            except ValidationError as exc:
+                return invalid_form(exc)
+            if User.objects.filter(username__iexact=username).exists():
+                return HttpResponseBadRequest('That username is already assigned.')
+            user.set_password(password)
+            user.save()
+            user.groups.add(role)
+            log_admin_action(request, 'CREATE', 'Headquarters Staff', user.pk, f'Created {username} with role {role.name}.')
+            messages.success(request, 'Headquarters staff account created.')
+            return redirect(f'{request.path}?id={role.pk}')
+        if action != 'save':
+            return HttpResponseBadRequest('Select a role management action.')
+
+        name = request.POST.get('name', '').strip()
+        codes = set(request.POST.getlist('permissions'))
+        if not name or len(name) > 150 - len(prefix):
+            return HttpResponseBadRequest('Enter a role name up to 146 characters.')
+        if codes - allowed_codes:
+            return HttpResponseBadRequest('Select permissions from the listed headquarters modules.')
+        duplicates = roles.filter(name__iexact=prefix + name)
+        if role:
+            duplicates = duplicates.exclude(pk=role.pk)
+        if duplicates.exists():
+            return HttpResponseBadRequest('That role already exists.')
+        member_field = forms.ModelMultipleChoiceField(queryset=staff, required=False)
+        try:
+            members = member_field.clean(request.POST.getlist('members'))
+        except ValidationError as exc:
+            return invalid_form(exc)
+
+        action_type = 'UPDATE' if role else 'CREATE'
+        role = role or Group()
+        role.name = prefix + name
+        role.save()
+        role.permissions.set(Permission.objects.filter(content_type__app_label='Source2Destination', codename__in=codes))
+        role.user_set.set(members)
+        log_admin_action(request, action_type, 'Headquarters Roles', role.pk,
+                         f'Saved permissions and staff assignments for role {name}.')
+        messages.success(request, 'Role and staff assignments saved.')
+        return redirect(f'{request.path}?id={role.pk}')
+
+    view_options = []
+    selected = set(role.permissions.values_list('codename', flat=True)) if role else set()
+    for module in HEADQUARTERS_MODULES:
+        view_options.append({
+            'label': module.label, 'view': module.permission(),
+            'manage': module.permission(True) if module.writable else None,
+            'view_selected': module.permission() in selected,
+            'manage_selected': module.writable and module.permission(True) in selected,
+        })
+    return render(request, 'super-admin/settings/roles.html', {
+        'roles': [(group.pk, group.name.removeprefix(prefix)) for group in roles],
+        'role': role, 'role_name': role.name.removeprefix(prefix) if role else '',
+        'permission_options': view_options,
+        'staff': staff, 'assigned_ids': set(role.user_set.values_list('pk', flat=True)) if role else set(),
+    })
 
 
 def _parse_admin_post_data(request):
@@ -1736,6 +1879,7 @@ def _parse_admin_post_data(request):
     return data
 
 
+@transaction.atomic
 def school_toggle_status(request):
     """Super Admin: Toggle active/suspended status for single or batch schools."""
     if request.method != "POST":
@@ -1755,7 +1899,7 @@ def school_toggle_status(request):
 
     updated = School.objects.filter(code__in=target_codes).update(status=target_status)
     log_admin_action(
-        actor=getattr(request.user, 'username', 'Super Admin'),
+        request,
         action_type="UPDATE",
         domain="School Management",
         target_id=",".join(target_codes),
@@ -1769,6 +1913,7 @@ def school_toggle_status(request):
     })
 
 
+@transaction.atomic
 def franchise_toggle_status(request):
     """Super Admin: Toggle active/suspended status for franchise partner."""
     if request.method != "POST":
@@ -1784,7 +1929,7 @@ def franchise_toggle_status(request):
     qs = Franchise.objects.filter(Q(code__in=targets) | Q(id__in=[int(x) for x in targets if x.isdigit()]))
     updated = qs.update(status=target_status)
     log_admin_action(
-        actor=getattr(request.user, 'username', 'Super Admin'),
+        request,
         action_type="UPDATE",
         domain="Franchise Management",
         target_id=",".join(targets),
@@ -1830,7 +1975,7 @@ def school_admin_toggle_status(request):
         profile.save(update_fields=['status'])
         if profile.user_id:
             User.objects.filter(pk=profile.user_id, is_superuser=False, is_staff=False).update(is_active=is_active)
-        log_admin_action(request.user.username, 'UPDATE', 'School Administrators', profile.admin_id,
+        log_admin_action(request, 'UPDATE', 'School Administrators', profile.admin_id,
                          f'School administrator set to {saved_status}.')
     if data.get('return_to_detail') and len(profiles) == 1:
         return redirect(f'/super-admin/school-admins/details.html?id={profiles[0].admin_id}')
@@ -1866,7 +2011,7 @@ def device_toggle_status(request):
         elif device.status == 'Maintenance':
             device.status = 'Offline'
             device.save(update_fields=['status'])
-        log_admin_action(request.user.username, 'UPDATE', 'KioskDevice', device.device_id,
+        log_admin_action(request, 'UPDATE', 'KioskDevice', device.device_id,
                          f'Changed kiosk status via table toggle to {device.status}.')
     return JsonResponse({'status': 'success', 'new_status': target, 'count': len(devices)})
 
@@ -1909,7 +2054,7 @@ def subscription_renew(request):
         sub.school.save(update_fields=['status'])
 
     log_admin_action(
-        actor=request.user.username, action_type='UPDATE', domain='Subscription Management',
+        request, action_type='UPDATE', domain='Subscription Management',
         target_id=sub.subscription_id, description=f'Subscription renewed through {new_expiry_date}.',
     )
     return JsonResponse({

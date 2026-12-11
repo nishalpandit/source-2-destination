@@ -1742,7 +1742,7 @@ def device_assignments_list(request):
         devices_data.append({
             "id": d.device_id,
             "deviceName": d.name,
-            "model": d.name,
+            "model": f"{d.manufacturer} {d.hardware_model}".strip() or "Pending device report",
             "schoolId": school.code if school else "",
             "wingLocation": d.hostel_block,
             "allowedGender": d.allowed_gender,

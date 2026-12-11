@@ -33,15 +33,17 @@
             <span class="d-inline-block" style="width:8px;height:8px;border-radius:50%;background:#4f46e5;"></span>
             <span class="fw-semibold text-heading" style="font-size:0.92rem;">{{ device.name }}</span>
           </div>
-          <form method="post" action="{% url 'source2destination:super_admin_device_action' %}" class="d-flex align-items-center gap-2">
+          <form method="post" action="{% url 'source2destination:super_admin_device_action' %}" class="d-flex flex-wrap align-items-center gap-2">
             {% csrf_token %}
             <input type="hidden" name="device_id" value="{{ device.device_id }}">
+            <a href="{% url 'source2destination:super_admin_device_register' %}?id={{ device.device_id|urlencode }}" class="btn-s2d btn-s2d-secondary"><i data-lucide="pencil"></i><span>Edit Device</span></a>
             {% if device.status == 'Maintenance' %}
               <button class="btn-s2d btn-s2d-secondary" name="action" value="allow_enrollment">Allow Enrollment</button>
             {% else %}
               <button class="btn-s2d btn-s2d-secondary" name="action" value="issue_enrollment">Issue Enrollment Token</button>
               <button class="btn-s2d btn-s2d-danger-outline" name="action" value="block">Block Device</button>
             {% endif %}
+            <button type="submit" class="btn-s2d btn-s2d-danger-outline" name="action" value="delete" onclick="return confirm('Delete this kiosk device permanently? Its credentials and campus assignments will be removed.');"><i data-lucide="trash-2"></i><span>Delete Device</span></button>
           </form>
         </div>
         <div class="row g-4">
@@ -49,21 +51,25 @@
             <div class="s2d-card h-100"><div class="s2d-card-header"><h3 class="s2d-card-title">Enrollment &amp; Hardware Metadata</h3><span class="s2d-badge {% if device.status == 'Online' %}s2d-badge-success{% elif device.status == 'Maintenance' %}s2d-badge-danger{% else %}s2d-badge-warning{% endif %}">{{ device.status }}</span></div>
               <div class="s2d-card-body"><div class="kv-grid">
                 <div><div class="kv-item-label">Device ID</div><div class="kv-item-value mono-code" data-bind-field="id">{{ device.device_id }}</div></div>
-                <div><div class="kv-item-label">Serial Number</div><div class="kv-item-value mono-code" data-bind-field="serialNumber">{{ device.serial_number|default:"—" }}</div></div>
-                <div><div class="kv-item-label">IMEI</div><div class="kv-item-value mono-code" data-bind-field="imei">{{ device.imei|default:"—" }}</div></div>
+                <div><div class="kv-item-label">Manufacturer &amp; Model</div><div class="kv-item-value">{% if device.manufacturer or device.hardware_model %}{{ device.manufacturer }}{% if device.manufacturer and device.hardware_model %} {% endif %}{{ device.hardware_model }}{% else %}Not reported yet{% endif %}</div></div>
+                <div><div class="kv-item-label">Android OS Version</div><div class="kv-item-value mono-code">{{ device.os_version|default:"Not reported yet" }}</div></div>
+                <div><div class="kv-item-label">Serial Number</div><div class="kv-item-value mono-code" data-bind-field="serialNumber">{{ device.serial_number|default:"Not reported yet" }}</div></div>
+                <div><div class="kv-item-label">Battery / Signal</div><div class="kv-item-value">{% if device.battery_level is not None %}{{ device.battery_level }}%{% else %}Not reported{% endif %} · {{ device.signal_strength|default:"Not reported" }}</div></div>
+                <div><div class="kv-item-label">Registered Kiosk Profile</div><div class="kv-item-value">{{ device.get_policy_profile_display|default:"—" }}</div></div>
                 <div><div class="kv-item-label">School &amp; Gender Service</div><div class="kv-item-value">{{ device.school.name }} ({{ device.allowed_gender }})</div></div>
-                <div><div class="kv-item-label">App Build</div><div class="kv-item-value mono-code" data-bind-field="appVersion">{{ device.app_version|default:"Not reported" }}</div></div>
                 <div><div class="kv-item-label">Hostel Placement</div><div class="kv-item-value" data-bind-field="wingLocation">{{ device.assigned_wing|default:device.hostel_block }}</div></div>
+                <div><div class="kv-item-label">Assigned Scope</div><div class="kv-item-value">{% if assigned_students %}{{ assigned_students|length }} Student(s){% elif device.assigned_student %}{{ device.assigned_student.name }}{% elif device.assigned_warden %}Warden: {{ device.assigned_warden.name }}{% else %}Shared ({{ device.allowed_gender }}){% endif %}</div></div>
+                <div><div class="kv-item-label">Last Heartbeat</div><div class="kv-item-value mono-code" data-bind-field="lastHeartbeat">{{ device.last_heartbeat|date:"Y-m-d H:i"|default:"Never" }}</div></div>
               </div></div>
             </div>
           </div>
           <div class="col-lg-6">
-            <div class="s2d-card h-100"><div class="s2d-card-header"><h3 class="s2d-card-title">Android Enterprise Kiosk Compliance Checklist</h3></div>
+            <div class="s2d-card h-100"><div class="s2d-card-header"><h3 class="s2d-card-title">Enrollment &amp; Kiosk Telemetry Status</h3></div>
               <div class="s2d-card-body d-grid gap-2">
-                <div class="d-flex justify-content-between py-2 border-bottom border-s2d"><span>LockTask (Single-App Kiosk Pinning)</span><span class="s2d-badge s2d-badge-success">Enforced</span></div>
-                <div class="d-flex justify-content-between py-2 border-bottom border-s2d"><span>Native Phone Dialer &amp; SMS Blocked</span><span class="s2d-badge s2d-badge-success">Enforced</span></div>
-                <div class="d-flex justify-content-between py-2 border-bottom border-s2d"><span>USB Debugging / ADB Disabled</span><span class="s2d-badge s2d-badge-success">Enforced</span></div>
-                <div class="d-flex justify-content-between py-2"><span>Factory Reset Protection</span><span class="s2d-badge s2d-badge-success">Compliant</span></div>
+                <div class="d-flex justify-content-between py-2 border-bottom border-s2d"><span>API Enrollment Credential</span>{% if device.api_token_digest %}<span class="s2d-badge s2d-badge-success">Enrolled</span>{% else %}<span class="s2d-badge s2d-badge-warning">Pending Enrollment</span>{% endif %}</div>
+                <div class="d-flex justify-content-between py-2 border-bottom border-s2d"><span>LockTask (Single-App Kiosk Pinning)</span>{% if device.kiosk_mode_locked %}<span class="s2d-badge s2d-badge-success">Reported Enforced</span>{% else %}<span class="s2d-badge s2d-badge-warning">Not Reported / Unlocked</span>{% endif %}</div>
+                <div class="d-flex justify-content-between py-2 border-bottom border-s2d"><span>Hardware Telemetry</span>{% if device.hardware_model or device.os_version %}<span class="s2d-badge s2d-badge-success">Reported by Device</span>{% else %}<span class="s2d-badge s2d-badge-warning">Awaiting Device Report</span>{% endif %}</div>
+                <div class="d-flex justify-content-between py-2"><span>Device Access State</span>{% if device.status == 'Maintenance' %}<span class="s2d-badge s2d-badge-danger">Blocked</span>{% elif device.status == 'Online' %}<span class="s2d-badge s2d-badge-success">Online</span>{% else %}<span class="s2d-badge s2d-badge-warning">{{ device.status }}</span>{% endif %}</div>
               </div>
             </div>
           </div>
