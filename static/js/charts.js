@@ -127,7 +127,7 @@
           return Object.assign(baseChartOptions('area', 285), {
             colors: [PALETTE.indigo, PALETTE.emerald],
             series: [
-              { name: 'Subscription Revenue', data: sub },
+              { name: 'Other Payments', data: sub },
               { name: 'Student Recharges', data: rech }
             ],
             fill: {
@@ -153,7 +153,7 @@
             }
           },
           series: [
-            { name: 'Subscription Revenue', data: sub },
+            { name: 'Other Payments', data: sub },
             { name: 'Student Recharges', data: rech }
           ],
           fill: {

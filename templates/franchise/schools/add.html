@@ -38,7 +38,7 @@
 
         <div class="s2d-card">
           <div class="s2d-card-body">
-            <form method="POST" action="add.html" data-s2d-form data-server-submit data-warn-unsaved="true">
+            <form method="POST" action="add.html" data-server-submit data-warn-unsaved="true">
               {% csrf_token %}
               
               <!-- SECTION 1: TERRITORY & CAMPUS IDENTITY -->
@@ -121,7 +121,7 @@
                   </div>
                   <div class="col-md-6 s2d-field">
                     <label class="s2d-label" for="fr_password">Initial Password <span class="req-star">*</span></label>
-                    <input type="text" id="fr_password" name="password" class="s2d-input" placeholder="Enter secure password" value="12345" required autocomplete="off">
+                    <input type="password" id="fr_password" name="password" class="s2d-input" placeholder="At least 12 characters" minlength="12" required autocomplete="new-password">
                     <span class="field-hint">Initial password provided to the school admin for their first login.</span>
                   </div>
                 </div>

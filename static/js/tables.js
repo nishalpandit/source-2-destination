@@ -10,13 +10,13 @@
     const val = String(status || 'Unknown');
     const lower = val.toLowerCase();
     let cls = 's2d-badge-neutral';
-    if (['active', 'successful', 'completed', 'online', 'compliant', 'enrolled (ae dedicated)', 'kyc verified', 'authorized', 'enabled'].some((k) => lower.includes(k))) {
-      cls = 's2d-badge-success';
-    } else if (['expiring', 'pending', 'warning', 'policy update pending', 'manual invoice', 'emergency only'].some((k) => lower.includes(k))) {
+    if (['expiring', 'pending', 'warning', 'policy update pending', 'manual invoice', 'emergency only', 'female only'].some((k) => lower.includes(k))) {
       cls = 's2d-badge-warning';
-    } else if (['expired', 'suspended', 'failed', 'blocked', 'offline', 'restricted', 'critical', 'non-compliant', 'missed'].some((k) => lower.includes(k))) {
+    } else if (['active', 'successful', 'completed', 'online', 'compliant', 'enrolled', 'kyc verified', 'authorized', 'enabled'].some((k) => lower.includes(k))) {
+      cls = 's2d-badge-success';
+    } else if (['expired', 'suspended', 'failed', 'blocked', 'offline', 'restricted', 'critical', 'non-compliant', 'missed', 'maintenance'].some((k) => lower.includes(k))) {
       cls = 's2d-badge-danger';
-    } else if (['refunded', 'available', 'info', 'court letter'].some((k) => lower.includes(k))) {
+    } else if (['refunded', 'available', 'info', 'court letter', 'male only'].some((k) => lower.includes(k))) {
       cls = 's2d-badge-info';
     }
     return `<span class="s2d-badge ${cls}">${window.S2DNotify.escapeHtml(val)}</span>`;
@@ -43,6 +43,7 @@
       this.exportFilename = config.exportFilename || 's2d-export.csv';
       this.fetchUrl = config.fetchUrl || config.url || null;
       this.bulkUrl = config.bulkUrl || null;
+      this.bulkDeleteUrl = config.bulkDeleteUrl || null;
       this.serverTotal = null;
       this.serverTotalPages = null;
       this._searchTimer = null;
@@ -159,7 +160,7 @@
       ` : '';
 
       const bulkBtnsHtml = this.bulkActions.map((b) => `
-        <button type="button" class="btn-s2d btn-s2d-secondary btn-xs-s2d" data-bulk-act="${b.action}">${b.label}</button>
+        <button type="button" class="btn-s2d ${b.danger ? 'btn-s2d-danger-outline' : 'btn-s2d-secondary'} btn-xs-s2d" data-bulk-act="${b.action}">${b.label}</button>
       `).join('');
 
       this.mount.innerHTML = `
@@ -528,11 +529,15 @@
           const act = btn.getAttribute('data-bulk-act');
           const count = this.state.selectedIds.size;
           if (count === 0) return;
+          const isDelete = act === 'delete';
           const ok = await window.S2DModal.confirm({
-            title: `${act === 'activate' ? 'Activate' : 'Suspend'} ${count} Selected Record(s)?`,
+            title: `${isDelete ? 'Delete' : (act === 'activate' ? 'Activate' : 'Suspend')} ${count} Selected Record(s)?`,
             recordLabel: `${count} records selected`,
-            message: `This batch action will update status in the database for all ${count} selected records.`,
-            confirmLabel: act === 'activate' ? 'Activate Selected' : 'Suspend Selected',
+            message: isDelete
+              ? `Permanently delete ${count} selected record(s) from the database? This cannot be undone.`
+              : `This batch action will update status in the database for all ${count} selected records.`,
+            confirmLabel: isDelete ? 'Delete Selected' : (act === 'activate' ? 'Activate Selected' : 'Suspend Selected'),
+            serverAction: isDelete,
             variant: act === 'activate' ? 'success' : 'danger'
           });
           if (!ok) return;
@@ -540,8 +545,8 @@
           const ids = Array.from(this.state.selectedIds);
           const tableKey = this.mount ? (this.mount.getAttribute('data-s2d-table') || '') : '';
           const targetStatus = act === 'activate' ? 'Active' : 'Suspended';
-          let endpoint = this.bulkUrl;
-          let payload = { ids, status: targetStatus, action: act };
+          let endpoint = isDelete ? this.bulkDeleteUrl : this.bulkUrl;
+          let payload = isDelete ? { ids } : { ids, status: targetStatus, action: act };
 
           if (!endpoint) {
             const BULK_MAPPINGS = {
@@ -550,7 +555,7 @@
               'sa-schools-table': { url: '/super-admin/schools/status/', idKey: 'ids' },
               'sa-franchises-table': { url: '/super-admin/franchises/status/', idKey: 'ids' },
               'sa-school-admins-table': { url: '/super-admin/school-admins/status/', idKey: 'ids' },
-              'sa-devices-table': { url: '/super-admin/devices/status/', idKey: 'ids' },
+              'sa-devices-table': { url: '/super-admin/devices/status/', deleteUrl: '/super-admin/devices/delete/', idKey: 'ids' },
               'sch-devices-table': { url: '/school-admin/devices/status/', idKey: 'ids' },
               'sch-guardians-table': { url: '/school-admin/guardians/status/', idKey: 'ids' },
               'sch-wardens-table': { url: '/school-admin/hostel-wardens/status/', idKey: 'ids' },
@@ -559,9 +564,9 @@
             };
             const mapCfg = BULK_MAPPINGS[tableKey];
             if (mapCfg) {
-              endpoint = mapCfg.url;
-              payload[mapCfg.idKey] = ids;
-            } else if (this.fetchUrl) {
+              endpoint = isDelete ? mapCfg.deleteUrl : mapCfg.url;
+              if (endpoint) payload[mapCfg.idKey] = ids;
+            } else if (this.fetchUrl && !isDelete) {
               endpoint = `${this.fetchUrl}bulk-status/`;
             }
           }
@@ -595,6 +600,16 @@
               });
               return;
             }
+          }
+
+          if (isDelete) {
+            const removed = new Set(ids.map(String));
+            this.rawData = this.rawData.filter((r) => !removed.has(String(r.id)));
+            this.state.selectedIds.clear();
+            this.refresh();
+            window.S2DNotify.show({ title: 'Devices Deleted', description: `Deleted ${count} record(s) from database.`, type: 'success' });
+            setTimeout(() => window.location.reload(), 350);
+            return;
           }
 
           this.rawData.forEach((r) => {

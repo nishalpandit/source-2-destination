@@ -36,7 +36,7 @@
           <div class="d-flex align-items-center gap-2"><a href="details.html?id={{ profile.admin_id|default:'' }}" class="btn-s2d btn-s2d-secondary"><i data-lucide="eye"></i><span>View Details</span></a></div>
         </div>
         <div class="s2d-card"><div class="s2d-card-body">
-          <form action="edit.html?id={{ profile.admin_id|default:'' }}" method="POST" data-s2d-form data-redirect="details.html?id={{ profile.admin_id|default:'' }}" data-warn-unsaved="true">
+          <form action="edit.html?id={{ profile.admin_id|default:'' }}" method="POST" data-server-submit data-warn-unsaved="true">
             {% csrf_token %}
             <input type="hidden" name="id" value="{{ profile.admin_id|default:'' }}">
             <div class="s2d-form-section">
@@ -52,9 +52,9 @@
               <div class="form-section-meta"><h3>Campus &amp; Status</h3><p>Control active workspace access.</p></div>
               <div class="row g-3">
                 <div class="col-md-6 s2d-field"><label class="s2d-label">Assigned School <span class="req-star">*</span></label>
-                  <select name="school" class="s2d-select" data-bind-field="school">
+                  <select name="school" class="s2d-select">
                     {% for s in schools %}
-                    <option value="{{ s.name }}" {% if profile and profile.school.id == s.id %}selected{% endif %}>{{ s.name }}</option>
+                    <option value="{{ s.code }}" {% if profile and profile.school.id == s.id %}selected{% endif %}>{{ s.name }}</option>
                     {% empty %}
                     <option value="Doon Valley Residential Academy">Doon Valley Residential Academy</option>
                     {% endfor %}
@@ -82,7 +82,7 @@
                 </div>
                 <div class="col-md-6 s2d-field">
                   <label class="s2d-label">Change Password</label>
-                  <input type="password" name="password" class="s2d-input" placeholder="Enter new password to change, or leave blank to keep current">
+                  <input type="password" name="password" class="s2d-input" minlength="12" autocomplete="new-password" placeholder="Enter new password to change, or leave blank to keep current">
                   <span class="cell-sub" style="font-size:0.75rem;color:var(--s2d-muted);">Set a new password for this administrator account</span>
                 </div>
               </div>

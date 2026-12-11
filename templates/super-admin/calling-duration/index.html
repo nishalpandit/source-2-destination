@@ -41,7 +41,7 @@
           <div class="col-md-4"><div class="kpi-card"><div class="kpi-label">Max Daily Cumulative Cap</div><div class="kpi-value mt-2">{{ rule.max_daily_student_cap }} Mins</div><div class="kpi-meta"><span>Across multiple sessions</span></div></div></div>
         </div>
         <div class="s2d-card"><div class="s2d-card-body">
-          <form method="POST" action="index.html" data-s2d-form data-server-submit>
+          <form method="POST" action="index.html" data-server-submit>
             {% csrf_token %}
             <div class="s2d-form-section">
               <div class="form-section-meta"><h3>Default &amp; Maximum Ceilings</h3><p>Franchises and School Admins may configure stricter limits, but cannot exceed these ceilings.</p></div>

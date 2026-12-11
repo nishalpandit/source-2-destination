@@ -101,7 +101,8 @@
               children: [
                 { label: 'General & Admin Settings', href: 'super-admin/settings/general.html' },
                 { label: 'Notification Templates', href: 'super-admin/settings/notifications.html' },
-                { label: 'Audit Activity Log', href: 'super-admin/settings/audit-logs.html' }
+                { label: 'Audit Activity Log', href: 'super-admin/settings/audit-logs.html' },
+                { label: 'Role & Permission Management', href: 'super-admin/settings/roles.html' }
               ]
             }
           ]

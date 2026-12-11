@@ -385,7 +385,7 @@
         data: D.recharges,
         searchPlaceholder: 'Search recharge ID, student, plan, or school...',
         filters: [
-          { key: 'status', label: 'Status', options: getFilterOptions(D.recharges, 'status', ['Successful', 'Pending', 'Failed']) },
+          { key: 'status', label: 'Status', options: getFilterOptions(D.recharges, 'status') },
           { key: 'planName', label: 'Plan', options: getFilterOptions(D.recharges, 'planName') }
         ],
         dateFilterKey: 'date',
@@ -394,8 +394,8 @@
           { key: 'id', label: 'Recharge ID', render: (r) => `<span class="mono-code cell-primary">${r.id}</span><span class="cell-sub mono-code">${r.date}</span>` },
           { key: 'studentName', label: 'Student', render: (r) => `<span class="cell-primary">${r.studentName}</span><span class="cell-sub mono-code">${r.studentCode}</span>` },
           { key: 'school', label: 'School' },
-          { key: 'planName', label: 'Plan & Credits', render: (r) => `${r.planName}<span class="cell-sub">+${r.minutesAdded} mins · ${r.validityDays}d</span>` },
-          { key: 'amount', label: 'Amount', render: (r) => `<strong class="mono-code">${fmtMoney(r.amount)}</strong>` },
+          { key: 'planName', label: 'Plan & Credits', render: (r) => `${escapeHtml(r.planName)}<span class="cell-sub">${r.validityDays ? `+${r.validityDays} days of validity` : `+${r.secondsAdded ?? r.minutesAdded * 60} seconds of calling credit`}</span>` },
+          { key: 'amount', label: 'Amount', render: (r) => `<strong class="mono-code">${r.amount == null ? '—' : fmtMoney(r.amount)}</strong><span class="cell-sub">${escapeHtml(r.paymentStatus || '')}</span>` },
           { key: 'status', label: 'Status', render: (r) => badge(r.status) }
         ],
         rowActions: (r) => [
@@ -409,9 +409,10 @@
                 <div><div class="kv-item-label">Status</div><div class="kv-item-value">${badge(row.status)}</div></div>
                 <div><div class="kv-item-label">Student</div><div class="kv-item-value">${row.studentName} (${row.studentCode})</div></div>
                 <div><div class="kv-item-label">Campus</div><div class="kv-item-value">${row.school}</div></div>
-                <div><div class="kv-item-label">Credits Added</div><div class="kv-item-value">+${row.minutesAdded} minutes</div></div>
-                <div><div class="kv-item-label">Payment Mode</div><div class="kv-item-value">${row.paymentMode}</div></div>
-                <div><div class="kv-item-label">Amount Paid</div><div class="kv-item-value">${fmtMoney(row.amount)}</div></div>
+                <div><div class="kv-item-label">Allocation</div><div class="kv-item-value">${row.validityDays ? `+${row.validityDays} days of validity` : `+${row.secondsAdded ?? row.minutesAdded * 60} seconds of calling credit`}</div></div>
+                <div><div class="kv-item-label">Recorded Method</div><div class="kv-item-value">${escapeHtml(row.paymentMode)}</div></div>
+                <div><div class="kv-item-label">Payment Status</div><div class="kv-item-value">${escapeHtml(row.paymentStatus || '')}</div></div>
+                <div><div class="kv-item-label">Recorded Amount</div><div class="kv-item-value">${row.amount == null ? '—' : fmtMoney(row.amount)}</div></div>
                 <div><div class="kv-item-label">Timestamp</div><div class="kv-item-value mono-code">${row.date}</div></div>
               </div>`
             })
@@ -527,26 +528,76 @@
 
       'sa-devices-table': () => ({
         data: D.devices,
-        searchPlaceholder: 'Search device ID, serial, IMEI, or school...',
+        searchPlaceholder: 'Search device ID, model, serial, or school...',
         filters: [
-          { key: 'onlineStatus', label: 'Connectivity', options: ['Online', 'Offline'] },
-          { key: 'kioskCompliance', label: 'Compliance', options: ['Compliant', 'Policy Update Pending', 'Non-Compliant (Tamper Alert)'] },
-          { key: 'status', label: 'State', options: ['Active', 'Available', 'Blocked'] }
+          { key: 'genderLabel', label: 'Gender Service', options: ['All Genders', 'Male Only', 'Female Only'] },
+          { key: 'enrollmentStatus', label: 'Enrollment', options: ['Enrolled', 'Pending Enrollment'] },
+          { key: 'onlineStatus', label: 'Connectivity', options: ['Online', 'Offline', 'Maintenance'] },
+          { key: 'status', label: 'State', options: ['Active', 'Blocked'] }
         ],
+        bulkActions: [
+          { label: 'Allow Enrollment', action: 'activate' },
+          { label: 'Block Selected', action: 'suspend' },
+          { label: 'Delete Selected', action: 'delete', danger: true }
+        ],
+        bulkUrl: '/super-admin/devices/status/',
+        bulkDeleteUrl: '/super-admin/devices/delete/',
         exportFilename: 'android-enterprise-devices.csv',
         columns: [
-          { key: 'deviceName', label: 'Device Identity', render: (r) => `<a href="${href('super-admin/devices/details.html')}?id=${r.id}" class="cell-primary">${r.deviceName}</a><span class="cell-sub mono-code">${r.id} · SN: ${r.serialNumber}</span>` },
-          { key: 'school', label: 'Assigned Campus', render: (r) => `${r.school}<span class="cell-sub">${r.wingLocation}</span>` },
+          { key: 'deviceName', label: 'Device Identity', render: (r) => `<a href="${href('super-admin/devices/details.html')}?id=${encodeURIComponent(r.id)}" class="cell-primary">${escapeHtml(r.deviceName)}</a><span class="cell-sub mono-code">${escapeHtml(r.id)}${r.hardwareModel ? ` · ${escapeHtml(r.hardwareModel)}` : (r.serialNumber ? ` · SN: ${escapeHtml(r.serialNumber)}` : '')}</span>` },
+          { key: 'school', label: 'Assigned Campus', render: (r) => `${escapeHtml(r.school)}<span class="cell-sub">${escapeHtml(r.wingLocation)}</span>` },
+          { key: 'genderLabel', label: 'Gender Service', render: (r) => badge(r.genderLabel || 'All Genders') },
           { key: 'enrollmentStatus', label: 'AE Enrollment', render: (r) => badge(r.enrollmentStatus) },
           { key: 'kioskCompliance', label: 'Kiosk Policy', render: (r) => badge(r.kioskCompliance) },
-          { key: 'onlineStatus', label: 'Telemetry', render: (r) => `${badge(r.onlineStatus)}<span class="cell-sub">${r.lastHeartbeat}</span>` },
+          { key: 'onlineStatus', label: 'Telemetry', render: (r) => `${badge(r.onlineStatus)}<span class="cell-sub">${escapeHtml(r.lastHeartbeat)}</span>` },
           { key: 'status', label: 'Access', render: (r) => badge(r.status) }
         ],
         rowActions: (r) => [
-          { label: 'Device Telemetry', icon: 'cpu', href: `${href('super-admin/devices/details.html')}?id=${r.id}` },
-          { label: 'Reassign Campus', icon: 'arrow-left-right', href: `${href('super-admin/devices/register.html')}?id=${r.id}` },
+          { label: 'Device Telemetry', icon: 'cpu', href: `${href('super-admin/devices/details.html')}?id=${encodeURIComponent(r.id)}` },
+          { label: 'Edit / Reassign Device', icon: 'pencil', href: `${href('super-admin/devices/register.html')}?id=${encodeURIComponent(r.id)}` },
+          { label: r.status === 'Blocked' ? 'Allow Enrollment' : 'Block Device', icon: r.status === 'Blocked' ? 'shield-check' : 'shield-off', onClick: (row, refresh) => toggleRecordStatus(row, refresh, 'device', 'Active', 'Blocked') },
           { divider: true },
-          { label: 'Manage Enrollment or Block', icon: 'shield', href: href('super-admin/devices/details.html') + '?id=' + encodeURIComponent(r.id) }
+          {
+            label: 'Delete Device',
+            icon: 'trash-2',
+            danger: true,
+            onClick: async (row) => {
+              const ok = await window.S2DModal.confirm({
+                title: 'Delete Kiosk Device?',
+                recordLabel: `${row.deviceName} (${row.id})`,
+                message: 'Permanently delete this device, revoke its credentials, and clear its student/warden assignments.',
+                confirmLabel: 'Delete Device',
+                serverAction: true,
+                variant: 'danger'
+              });
+              if (!ok) return;
+              try {
+                const res = await fetch('/super-admin/devices/delete/', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': getCsrfToken(),
+                    'X-Requested-With': 'XMLHttpRequest'
+                  },
+                  body: JSON.stringify({ ids: [row.id] })
+                });
+                const json = await res.json();
+                if (!res.ok || json.status === 'error') {
+                  throw new Error(json.message || json.error || `Delete failed (${res.status})`);
+                }
+                const tbl = window.S2DActiveTables && window.S2DActiveTables['sa-devices-table'];
+                if (tbl) {
+                  tbl.rawData = tbl.rawData.filter((item) => item.id !== row.id);
+                  tbl.state.selectedIds.delete(String(row.id));
+                  tbl.refresh();
+                }
+                window.S2DNotify.show({ title: 'Device Deleted', description: `${row.deviceName} removed from registry.`, type: 'success' });
+                setTimeout(() => window.location.reload(), 350);
+              } catch (err) {
+                window.S2DNotify.show({ title: 'Delete Failed', description: err.message || 'Could not delete device.', type: 'danger' });
+              }
+            }
+          }
         ]
       }),
 
@@ -556,14 +607,14 @@
         searchPlaceholder: 'Search actor, module, action, or IP address...',
         filters: [
           { key: 'severity', label: 'Severity', options: ['Info', 'Warning', 'Critical'] },
-          { key: 'module', label: 'Module', options: ['Calling Duration', 'Guardian Whitelist', 'Device Compliance', 'Recharge Allocation', 'School Status'] }
+          { key: 'module', label: 'Module', options: getFilterOptions(D.auditLogs, 'module') }
         ],
         exportFilename: 'enterprise-audit-logs.csv',
         columns: [
           { key: 'timestamp', label: 'Timestamp (UTC)', render: (r) => `<span class="mono-code">${r.timestamp}</span>` },
-          { key: 'actor', label: 'Actor / Principal', render: (r) => `<span class="cell-primary">${r.actor}</span>` },
+          { key: 'actor', label: 'Actor / Principal', render: (r) => `<span class="cell-primary">${escapeHtml(r.actor)}</span>` },
           { key: 'module', label: 'Module' },
-          { key: 'action', label: 'Event Summary', render: (r) => `${r.action}<span class="cell-sub">${r.target}</span>` },
+          { key: 'action', label: 'Event Summary', render: (r) => `${escapeHtml(r.action)}<span class="cell-sub">${escapeHtml(r.target)}</span>` },
           { key: 'ipAddress', label: 'Origin IP', render: (r) => `<span class="mono-code">${r.ipAddress}</span>` },
           { key: 'severity', label: 'Severity', render: (r) => badge(r.severity) }
         ]

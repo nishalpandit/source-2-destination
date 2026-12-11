@@ -38,7 +38,7 @@
 
         <div class="s2d-card">
           <div class="s2d-card-body">
-            <form method="POST" action="edit.html?id={{ school.code }}" data-s2d-form data-warn-unsaved="true">
+            <form method="POST" action="edit.html?id={{ school.code }}" data-server-submit data-warn-unsaved="true">
               {% csrf_token %}
 
               <!-- 1. Institution Identity & Campus Profile -->

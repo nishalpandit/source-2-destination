@@ -36,7 +36,7 @@
           <div class="d-flex align-items-center gap-2"><a href="details.html?id={{ student.code }}" class="btn-s2d btn-s2d-secondary"><i data-lucide="eye"></i><span>360° Details</span></a></div>
         </div>
         <div class="s2d-card"><div class="s2d-card-body">
-          <form method="POST" action="edit.html?id={{ student.code|urlencode }}" data-s2d-form data-server-submit data-warn-unsaved="true">
+          <form method="POST" action="edit.html?id={{ student.code|urlencode }}" data-server-submit data-warn-unsaved="true">
             {% csrf_token %}
             <div class="row g-3">
               <div class="col-md-5 s2d-field"><label class="s2d-label">Student Name <span class="req-star">*</span></label><input type="text" name="name" class="s2d-input" data-bind-field="name" value="{{ student.name }}" required></div>

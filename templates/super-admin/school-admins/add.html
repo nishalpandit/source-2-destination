@@ -36,7 +36,7 @@
           <div class="d-flex align-items-center gap-2"><a href="list.html" class="btn-s2d btn-s2d-secondary"><i data-lucide="arrow-left"></i><span>Back to List</span></a></div>
         </div>
         <div class="s2d-card"><div class="s2d-card-body">
-          <form method="POST" action="add.html" data-s2d-form data-warn-unsaved="true">
+          <form method="POST" action="add.html" data-server-submit data-warn-unsaved="true">
             {% csrf_token %}
             <div class="s2d-form-section">
               <div class="form-section-meta"><h3>Administrator Identity</h3><p>Official campus credentials used for login and audit attribution.</p></div>
@@ -60,13 +60,7 @@
                     {% endfor %}
                   </select>
                 </div>
-                <div class="col-md-6 s2d-field"><label class="s2d-label">Administrative Role Preset <span class="req-star">*</span></label>
-                  <select name="role_preset" class="s2d-select" required>
-                    <option value="primary">School Principal / Primary Admin</option>
-                    <option value="operations">Hostel Operations Coordinator</option>
-                    <option value="billing">Campus Finance &amp; Recharge Desk</option>
-                  </select>
-                </div>
+                <div class="col-md-6 s2d-field"><label for="new-school-admin-password" class="s2d-label">Initial Password <span class="req-star">*</span></label><input type="password" id="new-school-admin-password" name="password" class="s2d-input" placeholder="At least 12 characters" minlength="12" autocomplete="new-password" required></div>
                 <div class="col-12"><div class="s2d-switch-row"><div><div class="fw-semibold text-heading">Require Two-Factor Authentication (MFA) on First Sign-In</div><div class="text-secondary-s2d" style="font-size:0.77rem;">Recommended for all administrators managing student guardian whitelists.</div></div><label class="s2d-switch"><input type="checkbox" name="require_mfa" checked><span class="s2d-switch-slider"></span></label></div></div>
               </div>
             </div>

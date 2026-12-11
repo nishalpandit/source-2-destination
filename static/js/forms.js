@@ -74,7 +74,7 @@
     });
 
     // Standard S2D managed forms
-    document.querySelectorAll('form[data-s2d-form]').forEach((form) => {
+    document.querySelectorAll('form[data-s2d-form], form[data-server-submit]').forEach((form) => {
       let isDirty = false;
       const unsavedBadge = form.querySelector('.unsaved-indicator') || document.querySelector('.unsaved-indicator');
 
