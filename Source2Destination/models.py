@@ -792,6 +792,10 @@ class KioskDevice(models.Model):
         ('Male', 'Male Only'),
         ('Female', 'Female Only'),
     ]
+    POLICY_CHOICES = [
+        ('dedicated', 'Single-App Dedicated Calling Kiosk'),
+        ('warden', 'Warden Desk Multi-Student Supervisor Mode'),
+    ]
 
     device_id = models.CharField(max_length=64, unique=True, db_index=True, help_text="e.g. DEV-BOOTH-01")
     api_token_digest = models.CharField(max_length=64, blank=True, editable=False)
@@ -800,12 +804,16 @@ class KioskDevice(models.Model):
     school = models.ForeignKey(School, on_delete=models.CASCADE, related_name='kiosk_devices', db_index=True)
     name = models.CharField(max_length=128, help_text="e.g. North Hall Booth 1")
     serial_number = models.CharField(max_length=64, blank=True, default="")
+    manufacturer = models.CharField(max_length=64, blank=True, default="")
+    hardware_model = models.CharField(max_length=128, blank=True, default="")
+    os_version = models.CharField(max_length=64, blank=True, default="")
+    policy_profile = models.CharField(max_length=16, choices=POLICY_CHOICES, blank=True)
     mac_address = models.CharField(max_length=64, blank=True, default="")
     imei = models.CharField(max_length=64, blank=True, default="")
     app_version = models.CharField(max_length=32, blank=True, null=True, default="")
-    battery_level = models.PositiveIntegerField(default=95, help_text="Percentage battery remaining")
-    signal_strength = models.CharField(max_length=32, default="4G LTE (-78 dBm)")
-    kiosk_mode_locked = models.BooleanField(default=True, help_text="Android Enterprise lock-task mode")
+    battery_level = models.PositiveIntegerField(null=True, blank=True, default=None, help_text="Percentage battery remaining")
+    signal_strength = models.CharField(max_length=64, blank=True, default="")
+    kiosk_mode_locked = models.BooleanField(default=False, help_text="Android Enterprise lock-task mode")
     hostel_block = models.CharField(max_length=128, default="North Wing")
     assigned_wing = models.CharField(max_length=128, blank=True, default="Junior & Senior Boarding")
     assigned_student = models.ForeignKey(

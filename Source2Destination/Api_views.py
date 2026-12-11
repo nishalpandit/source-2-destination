@@ -29,6 +29,7 @@ from .access import accessible_schools
 from .device_access import device_eligibility, device_enabled, token_digest, token_matches
 from .student_codes import CallingCodeUnavailable, create_student_with_code
 from .input_validation import read_date, read_integer
+from .headquarters_permissions import can_access_headquarters_module
 
 
 def _parse_request_data(request):
@@ -57,11 +58,16 @@ def _student_session_valid(request, student):
     return device_eligibility(device, student) is None
 
 
-def _registered_device(request, device_id):
-    token = request.headers.get('X-Device-Token', '')
-    if not device_id or not token:
+def _registered_device(request, device_id=None, body_token=''):
+    header_token = request.headers.get('X-Device-Token', '').strip()
+    token = header_token or (body_token.strip() if isinstance(body_token, str) else '')
+    if not token or not (32 <= len(token) <= 128):
         return None
-    device = KioskDevice.objects.select_related('school').filter(device_id=device_id).first()
+    qs = KioskDevice.objects.select_related('school')
+    if device_id:
+        device = qs.filter(device_id=device_id).first()
+    else:
+        device = qs.filter(api_token_digest=token_digest(token)).first()
     if device_enabled(device) and token_matches(token, device.api_token_digest):
         return device
     return None
@@ -90,42 +96,164 @@ def api_status(request):
     })
  
 
+def _device_telemetry_updates(data):
+    """Extract optional real hardware and runtime telemetry reported by an Android kiosk."""
+    payload = dict(data.get('device_info')) if isinstance(data.get('device_info'), dict) else {}
+    payload.update(data)
+
+    string_specs = (
+        ('manufacturer', ('manufacturer', 'brand'), 64),
+        ('hardware_model', ('hardware_model', 'model', 'device_model'), 128),
+        ('os_version', ('os_version', 'android_version'), 64),
+        ('serial_number', ('serial_number', 'serial'), 64),
+        ('imei', ('imei',), 64),
+        ('signal_strength', ('signal_strength', 'network_type'), 64),
+    )
+    updates = {}
+    for field, aliases, max_length in string_specs:
+        for key in aliases:
+            if key in payload and payload[key] not in (None, ''):
+                value = payload[key]
+                if not isinstance(value, str):
+                    raise ValidationError(f'{key} must be text.')
+                cleaned = value.strip()
+                if cleaned:
+                    updates[field] = cleaned[:max_length]
+                break
+
+    if 'battery_level' in payload and payload['battery_level'] not in (None, ''):
+        updates['battery_level'] = read_integer(payload['battery_level'], 'Battery level', 0, 100)
+
+    if 'kiosk_mode_locked' in payload and payload['kiosk_mode_locked'] not in (None, ''):
+        locked = payload['kiosk_mode_locked']
+        if isinstance(locked, bool):
+            updates['kiosk_mode_locked'] = locked
+        elif isinstance(locked, str) and locked.strip().lower() in ('true', 'false'):
+            updates['kiosk_mode_locked'] = locked.strip().lower() == 'true'
+        else:
+            raise ValidationError('kiosk_mode_locked must be a boolean.')
+
+    return updates
+
+
 @csrf_exempt
 @transaction.atomic
 def device_enroll(request):
-    """Exchange a staged, one-time credential for a device API token."""
+    """Enroll an Android kiosk device directly (or via a staged enrollment token) and return its device_token."""
     if request.method != 'POST':
         return JsonResponse({"error": "METHOD_NOT_ALLOWED"}, status=405)
+
     data = _parse_request_data(request)
     device_id = str(data.get('device_id') or '').strip()
-    device = KioskDevice.objects.select_for_update().filter(device_id=device_id).first() if device_id else None
-    token = data.get('enrollment_token')
-    now = timezone.now()
-    if (
-        not device_enabled(device) or not device.enrollment_expires_at
-        or device.enrollment_expires_at <= now or not token_matches(token, device.enrollment_token_digest)
-    ):
-        return JsonResponse({"error": "INVALID_ENROLLMENT"}, status=401)
-    claimed_school = str(data.get('school_code') or '').strip()
-    if claimed_school and claimed_school.casefold() != device.school.code.casefold():
-        return JsonResponse({"error": "CAMPUS_MISMATCH"}, status=403)
+    if not device_id:
+        return JsonResponse({"error": "MISSING_DEVICE_ID", "message": "device_id is required."}, status=400)
 
-    # A compare-and-set also protects the one-time exchange on SQLite.
+    device = KioskDevice.objects.select_for_update().select_related('school').filter(device_id=device_id).first()
+    if device and device.status == 'Maintenance':
+        return JsonResponse({"error": "DEVICE_BLOCKED", "message": "Device is blocked."}, status=403)
+
+    claimed_school = str(data.get('school_code') or '').strip()
+    if claimed_school:
+        school = School.objects.filter(code__iexact=claimed_school, status='Active').first()
+        if not school:
+            other_school = School.objects.filter(code__iexact=claimed_school).exists()
+            if device and other_school and device.school_id:
+                return JsonResponse({"error": "CAMPUS_MISMATCH"}, status=403)
+            return JsonResponse({
+                "error": "SCHOOL_NOT_FOUND",
+                "message": f"Active school '{claimed_school}' not found."
+            }, status=404 if not other_school else 403)
+        if device and device.school_id != school.pk:
+            return JsonResponse({"error": "CAMPUS_MISMATCH"}, status=403)
+    elif device and device.school_id:
+        if device.school.status != 'Active':
+            return JsonResponse({"error": "DEVICE_NOT_AVAILABLE"}, status=403)
+        school = device.school
+    else:
+        active_schools = School.objects.filter(status='Active')
+        if active_schools.count() == 1:
+            school = active_schools.first()
+        else:
+            return JsonResponse({
+                "error": "MISSING_SCHOOL_CODE",
+                "message": "Provide school_code when registering a device on a multi-school platform."
+            }, status=400)
+
+    now = timezone.now()
+    token = data.get('enrollment_token')
+    header_token = request.headers.get('X-Device-Token', '').strip()
+    requires_token = bool((device and device.enrollment_token_digest) or token not in (None, ''))
+    if requires_token:
+        if (
+            not device or not device.enrollment_expires_at
+            or device.enrollment_expires_at <= now
+            or not token_matches(token, device.enrollment_token_digest)
+        ):
+            return JsonResponse({"error": "INVALID_ENROLLMENT"}, status=401)
+    elif device and device.api_token_digest and not token_matches(header_token, device.api_token_digest):
+        return JsonResponse({
+            "error": "ALREADY_ENROLLED",
+            "message": "Device is already enrolled. Send X-Device-Token or issue a new enrollment token in Super Admin."
+        }, status=401)
+
+    try:
+        telemetry = _device_telemetry_updates(data)
+    except ValidationError as exc:
+        return JsonResponse({"error": "INVALID_TELEMETRY", "message": exc.messages[0]}, status=400)
+
+    raw_name = (data.get('name') or data.get('model_name') or data.get('hardware_model') or data.get('device_model') or '').strip()
+    device_name = (raw_name[:128] if raw_name else (device.name if device else "Android Kiosk"))
+
+    raw_gender_input = data.get('allowed_gender')
+    if raw_gender_input not in (None, ''):
+        raw_gender = str(raw_gender_input).strip().lower()
+        allowed_gender = 'Male' if raw_gender == 'male' else ('Female' if raw_gender == 'female' else 'All')
+    else:
+        allowed_gender = device.allowed_gender if device else 'All'
+
+    if 'hardware_model' not in telemetry and raw_name and (not device or not device.hardware_model):
+        telemetry['hardware_model'] = device_name[:128]
+
     api_token = secrets.token_urlsafe(32)
-    updated = KioskDevice.objects.filter(
-        pk=device.pk, enrollment_token_digest=device.enrollment_token_digest, school_id=device.school_id,
-    ).exclude(status='Maintenance').update(
-        api_token_digest=token_digest(api_token), enrollment_token_digest='', enrollment_expires_at=None,
-        last_heartbeat=now, status='Online',
-    )
-    if not updated:
-        return JsonResponse({"error": "INVALID_ENROLLMENT"}, status=401)
+    if device:
+        for field, value in telemetry.items():
+            setattr(device, field, value)
+        device.name = device_name
+        device.allowed_gender = allowed_gender
+        if allowed_gender in ('Male', 'Female') and device.assigned_wing in ('', 'Main Hostel Wing', 'Junior & Senior Boarding', 'All Students'):
+            device.assigned_wing = f"{allowed_gender} Wing"
+        device.api_token_digest = token_digest(api_token)
+        device.enrollment_token_digest = ''
+        device.enrollment_expires_at = None
+        device.last_heartbeat = now
+        device.status = 'Online'
+        device.save()
+    else:
+        device = KioskDevice.objects.create(
+            device_id=device_id,
+            school=school,
+            name=device_name,
+            allowed_gender=allowed_gender,
+            assignment_type='Shared',
+            assigned_wing=f"{allowed_gender} Wing" if allowed_gender in ('Male', 'Female') else 'All Students',
+            hostel_block=f"{allowed_gender} Wing" if allowed_gender in ('Male', 'Female') else 'Main Block',
+            api_token_digest=token_digest(api_token),
+            status='Online',
+            last_heartbeat=now,
+            **telemetry,
+        )
+
     Student.objects.filter(session_device_id=device.device_id).update(
         active_session_token=None, session_device_id='', session_started_at=None,
     )
     response = JsonResponse({
-        "status": "success", "device_id": device.device_id, "school": device.school.code,
-        "device_token": api_token, "name": device.name, "allowed_gender": device.allowed_gender,
+        "status": "success",
+        "device_id": device.device_id,
+        "name": device.name,
+        "allowed_gender": device.allowed_gender,
+        "school": school.code,
+        "device_token": api_token,
+        "hardware_model": device.hardware_model,
     })
     response['Cache-Control'] = 'no-store'
     return response
@@ -133,18 +261,25 @@ def device_enroll(request):
 
 @csrf_exempt
 def device_heartbeat(request):
-    """Refresh telemetry for the authenticated kiosk."""
+    """Refresh live connectivity and hardware telemetry for the authenticated kiosk."""
     if request.method != 'POST':
         return JsonResponse({"error": "METHOD_NOT_ALLOWED"}, status=405)
-    device = _registered_device(request, str(_parse_request_data(request).get('device_id') or '').strip())
+    data = _parse_request_data(request)
+    device_id = str(data.get('device_id') or '').strip()
+    device = _registered_device(request, device_id or None, body_token=data.get('device_token'))
     if not device:
         return JsonResponse({"error": "INVALID_DEVICE_CREDENTIAL"}, status=401)
+    try:
+        telemetry = _device_telemetry_updates(data)
+    except ValidationError as exc:
+        return JsonResponse({"error": "INVALID_TELEMETRY", "message": exc.messages[0]}, status=400)
+    now = timezone.now()
     updated = KioskDevice.objects.filter(pk=device.pk, api_token_digest=device.api_token_digest).exclude(
         status='Maintenance',
-    ).update(last_heartbeat=timezone.now(), status='Online')
+    ).update(last_heartbeat=now, status='Online', **telemetry)
     if not updated:
         return JsonResponse({"error": "INVALID_DEVICE_CREDENTIAL"}, status=401)
-    return JsonResponse({"status": "online"})
+    return JsonResponse({"status": "online", "last_heartbeat": now.isoformat()})
 
 
 @csrf_exempt
@@ -167,11 +302,10 @@ def student_auth(request):
     student_code = student_code.strip()
     pin = str(data.get('pin') or '').strip()
 
-    if not device_id:
-        return JsonResponse({"error": "MISSING_DEVICE_ID", "message": "device_id is required."}, status=400)
-
-    device = _registered_device(request, device_id)
+    device = _registered_device(request, device_id or None, body_token=data.get('device_token'))
     if not device:
+        if not device_id and not request.headers.get('X-Device-Token') and not data.get('device_token'):
+            return JsonResponse({"error": "MISSING_DEVICE_ID", "message": "device_token or device_id is required."}, status=400)
         return JsonResponse({"error": "INVALID_DEVICE_CREDENTIAL"}, status=401)
 
     if not student_code:
@@ -270,7 +404,7 @@ def student_auth(request):
     student.code_last_used = timezone.now()
     student.active_session_token = session_token
     student.session_started_at = timezone.now()
-    student.session_device_id = device_id
+    student.session_device_id = device.device_id
     student.save(update_fields=['code_last_used', 'active_session_token', 'session_started_at', 'session_device_id'])
 
     return JsonResponse({
@@ -616,13 +750,14 @@ def call_authorize(request):
 
     data = _parse_request_data(request)
     device_id = str(data.get('device_id') or '').strip()
-    if not _registered_device(request, device_id):
+    device = _registered_device(request, device_id or None, body_token=data.get('device_token'))
+    if not device:
         return JsonResponse({"authorized": False, "error": "INVALID_DEVICE_CREDENTIAL"}, status=401)
     try:
         result = CallSessionManager.initiate_session(
             str(data.get('student_code') or '').strip(),
             str(data.get('dialed_number') or data.get('phone') or '').strip(),
-            device_id=device_id,
+            device_id=device.device_id,
             session_token=_bearer(request) or str(data.get('session_token') or '').strip(),
         )
     except IntegrityError:
@@ -763,6 +898,10 @@ def device_config(request, device_id):
         "device_id": device.device_id,
         "name": device.name,
         "school": school.code,
+        "manufacturer": device.manufacturer,
+        "hardware_model": device.hardware_model,
+        "os_version": device.os_version,
+        "policy_profile": device.policy_profile,
         "kiosk_mode_locked": device.kiosk_mode_locked,
         "assignment_type": device.assignment_type,
         "allowed_gender": device.allowed_gender,
@@ -805,6 +944,8 @@ def student_bulk_sync(request, school_code):
     if request.method != "POST":
         return JsonResponse({"error": "METHOD_NOT_ALLOWED", "message": "POST required."}, status=405)
 
+    if request.user.is_staff and not can_access_headquarters_module(request.user, 'schools', write=True):
+        return JsonResponse({'error': 'FORBIDDEN'}, status=403)
     if not request.user.is_superuser and not request.user.is_staff:
         own_school = request.user.is_authenticated and SchoolAdminProfile.objects.filter(
             user=request.user, school__code=school_code, status='Active',
@@ -1003,6 +1144,8 @@ def school_call_data(request, school_code):
         return JsonResponse({"error": "METHOD_NOT_ALLOWED"}, status=405)
     if not request.user.is_authenticated:
         return JsonResponse({"error": "AUTHENTICATION_REQUIRED"}, status=401)
+    if request.user.is_staff and not can_access_headquarters_module(request.user, 'call-history'):
+        return JsonResponse({'error': 'FORBIDDEN'}, status=403)
     school = accessible_schools(request.user).filter(code=school_code).first()
     if not school:
         return JsonResponse({"error": "SCHOOL_NOT_FOUND"}, status=404)

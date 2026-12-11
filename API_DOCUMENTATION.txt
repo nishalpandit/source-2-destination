@@ -7,31 +7,61 @@ Verified against active database.
 
 
 1. Device Enrollment
-An authorized Super Admin saves the kiosk in Device Fleet and issues its one-time
-enrollment token from the device details page. The token expires after 15 minutes.
-Existing devices must be enrolled with this flow before the updated API accepts them.
+An Android kiosk enrolls directly with its device_id, real device name/model, allowed_gender
+("Male", "Female", or "All"), and school_code (optional when only one active school exists).
+If an admin issues a one-time 15-minute enrollment token on Device Details, that device
+requires matching enrollment_token as well.
 
-POST /api/device/enroll/
+POST /api/device/enroll/  (alias: POST /api/v1/kiosk/device/enroll/)
 Content-Type: application/json
 
-{"device_id":"<staged ID>","school_code":"<assigned school>","enrollment_token":"<one-time token>"}
+Request:
+{
+  "device_id": "DEV-TEST-ENROLL-99",
+  "name": "Google Pixel 8",
+  "allowed_gender": "Male",
+  "school_code": "SCH-1001"
+}
 
-Success returns HTTP 200 with status, device_id, school, device_token, name and
-allowed_gender. A missing, expired, or already used enrollment token returns 401.
-A different school code returns 403. This endpoint cannot create a device or move it
-to another school. Keep device_token in secure device storage and out of logs.
-Django enrollment does not configure Android Device Owner or MDM policy.
+Optional real telemetry fields (top-level or inside "device_info"): manufacturer,
+hardware_model/model, os_version, serial_number, battery_level, signal_strength,
+kiosk_mode_locked, and enrollment_token (when admin-issued).
+
+Response (200 OK):
+{
+  "status": "success",
+  "device_id": "DEV-TEST-ENROLL-99",
+  "name": "Google Pixel 8",
+  "allowed_gender": "Male",
+  "school": "SCH-1001",
+  "device_token": "<store securely and send as X-Device-Token>",
+  "hardware_model": "Google Pixel 8"
+}
+
+Once enrolled, School Admin sees the device's gender ("Male" / "Female" / "All") and can
+assign matching students on Phones & Assignments. Re-enrolling an already-enrolled device
+requires its existing X-Device-Token header (or an admin-issued enrollment_token); otherwise
+it returns 401 ALREADY_ENROLLED. Cross-school transfers or blocked devices return 403;
+invalid/expired staged enrollment tokens return 401. Keep device_token in secure device storage
+and send it as X-Device-Token on all subsequent kiosk API calls.
 
 2. Device Heartbeat
-POST /api/device/heartbeat/
+POST /api/device/heartbeat/  (aliases: POST /api/v1/kiosk/device/heartbeat/, /api/kiosk/heartbeat/)
 Content-Type: application/json
-X-Device-Token: <device_token>
-{"device_id":"<enrolled ID>"}
+X-Device-Token: <device_token>   (or send "device_token" in JSON body instead of X-Device-Token / device_id)
 
-Returns HTTP 200 {"status":"online"} for the authenticated device.
-Missing, incorrect or revoked credentials return HTTP 401. A device ID is not a
-credential. Blocking a device revokes its stored credential and active student
-sessions. After it is allowed to enroll again, issue a new enrollment token.
+{
+  "device_token": "<device_token>",
+  "battery_level": 84,
+  "signal_strength": "Wi-Fi (-54 dBm)",
+  "kiosk_mode_locked": true
+}
+
+Updates online status, last_heartbeat, and any reported real hardware/runtime telemetry fields.
+Returns HTTP 200 {"status":"online","last_heartbeat":"<ISO 8601>"} for the authenticated device.
+Missing, incorrect or revoked credentials return HTTP 401. A device ID is not a credential.
+Blocking a device revokes its stored credential and active student sessions. After it is allowed
+to enroll again, issue a new enrollment token.
 
 3. Student Login
 url: http://192.168.1.52:8000/api/student/auth/
@@ -99,7 +129,7 @@ Response (403 Forbidden — Student Not Assigned):
 4. Student Real-time Profile
 url: http://192.168.1.52:8000/api/student/STU-DV-1023/profile/
 method: GET
-headers: Accept: application/json
+headers: Accept: application/json, Authorization: Bearer <session_token>, X-Device-Token: <device_token>
 
 Response :
 {
@@ -120,7 +150,7 @@ Response :
 5. Whitelisted Contacts
 url: http://192.168.1.52:8000/api/student/STU-DV-1023/contacts/
 method: GET
-headers: Accept: application/json
+headers: Accept: application/json, Authorization: Bearer <session_token>, X-Device-Token: <device_token>
 
 Response :
 {
@@ -314,7 +344,7 @@ second. Validity renewals extend the active expiry, or start from the current sc
 12. Student Emergency SOS
 url: http://192.168.1.52:8000/api/student/sos/
 method: POST
-headers: Content-Type: application/json
+headers: Content-Type: application/json, Authorization: Bearer <session_token>, X-Device-Token: <device_token>
 
 Request:
 {
@@ -389,7 +419,7 @@ Response :
 14. Student Validity Check
 url: http://192.168.1.52:8000/api/student/STU-DV-1023/validity/
 method: GET
-headers: Accept: application/json
+headers: Accept: application/json, Authorization: Bearer <session_token>, X-Device-Token: <device_token>
 
 Response :
 {
@@ -443,7 +473,7 @@ Response :
 15. Calling Schedule Verification
 url: http://192.168.1.52:8000/api/student/STU-DV-1023/schedule/
 method: GET
-headers: Accept: application/json
+headers: Accept: application/json, Authorization: Bearer <session_token>, X-Device-Token: <device_token>
 
 Response :
 {
