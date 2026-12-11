@@ -1,7 +1,7 @@
 from datetime import datetime, time
 from zoneinfo import ZoneInfo
 from django.test import TestCase
-from django.contrib.auth.models import User
+from django.contrib.auth.models import Permission, User
 from .models import School, SchoolAdminProfile, Student, CallingScheduleRule
 from .calling_services import CallingScheduleEngine
 
@@ -12,6 +12,9 @@ class CallingScheduleTests(TestCase):
         cls.school = School.objects.create(code='SCHEDULE-A', name='School A')
         cls.other = School.objects.create(code='SCHEDULE-B', name='School B')
         cls.admin = User.objects.create_user('schedule-admin', is_staff=True)
+        cls.admin.user_permissions.add(Permission.objects.get(
+            content_type__app_label='Source2Destination', codename='change_callingschedulerule',
+        ))
         cls.user = User.objects.create_user('schedule-school')
         SchoolAdminProfile.objects.create(user=cls.user, school=cls.school, admin_id='SCHEDULE-ADMIN', name='School Admin')
         cls.student = Student.objects.create(school=cls.school, code='SCHEDULE-STUDENT', calling_code='TEST-SCHEDULE', name='Student')

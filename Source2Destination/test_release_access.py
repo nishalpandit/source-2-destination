@@ -3,6 +3,7 @@ from io import BytesIO
 import uuid
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
@@ -11,7 +12,7 @@ from openpyxl import Workbook
 from .models import (
     AcademicClass, CallRecord, CampusSubscription, ClassSection, FinancialTransaction, Franchise,
     FranchiseRechargeRequest, Guardian, HostelWarden, KioskDevice, RechargePlan, School, SchoolAdminProfile,
-    Student, StudentRecharge, ValidityExtensionLog,
+    Student, StudentRecharge, SystemAuditLog, ValidityExtensionLog,
 )
 
 
@@ -173,7 +174,9 @@ class ReleaseAccessTests(TestCase):
         self.assertEqual(self.client.post(route, data).status_code, 400)
         self.assertFalse(get_user_model().objects.filter(username=data['username']).exists())
         self.assertFalse(Franchise.objects.filter(code=data['code']).exists())
-        self.assertEqual(self.client.post(route, {**data, 'commission_rate': '12.50'}).status_code, 302)
+        self.assertEqual(self.client.post(route, {
+            **data, 'commission_rate': '12.50', 'password': 'Compass!River-Ledge37',
+        }).status_code, 302)
         self.assertEqual(Franchise.objects.get(code=data['code']).user.username, data['username'])
 
     def test_subscription_edit_and_renew_target_the_selected_contract(self):
@@ -245,6 +248,147 @@ class ReleaseAccessTests(TestCase):
         self.assertEqual(len(response.json()['errors']), 2)
         self.assertFalse(Student.objects.filter(code='INVALID').exists())
         self.assertEqual(Student.objects.get(code='VALID').remaining_minutes, 0)
+
+    def test_device_registration_validates_active_school_and_audits_the_saved_device(self):
+        self.client.force_login(self.hq)
+        self.other.status = 'Suspended'
+        self.other.save(update_fields=['status'])
+        route = '/super-admin/devices/register.html'
+        show = self.client.get(route)
+        self.assertContains(show, 'data-server-submit')
+        self.assertNotContains(show, f'value="{self.other.code}"')
+        payload = {
+            'deviceName': 'Library Terminal', 'school': self.other.code,
+            'policy': 'warden', 'allowed_gender': 'Male', 'wingLocation': 'Library Wing',
+        }
+        self.assertContains(self.client.post(route, payload), 'Select a valid choice', status_code=400)
+        self.assertFalse(KioskDevice.objects.exists())
+        self.assertFalse(SystemAuditLog.objects.exists())
+        result = self.client.post(route, {**payload, 'school': self.school.code})
+        self.assertEqual(result.status_code, 302)
+        device = KioskDevice.objects.get()
+        self.assertEqual(device.hardware_model, '')
+        self.assertEqual(device.policy_profile, payload['policy'])
+        self.assertEqual(device.allowed_gender, 'Male')
+        detail = self.client.get(result.url)
+        self.assertContains(detail, 'Library Terminal')
+        self.assertContains(detail, 'Not reported yet')
+        self.assertContains(detail, 'value="delete"')
+        self.assertTrue(SystemAuditLog.objects.filter(
+            actor=self.hq.username, target_domain='KioskDevice', target_id=device.device_id, action_type='CREATE',
+        ).exists())
+
+        # Unenrolled devices do not count as online/compliant and expose Male/Female gender labels cleanly.
+        KioskDevice.objects.filter(pk=device.pk).update(status='Online', kiosk_mode_locked=True)
+        list_res = self.client.get('/super-admin/devices/list.html')
+        self.assertEqual(list_res.context['online_count'], 0)
+        self.assertEqual(list_res.context['compliant_count'], 0)
+        self.assertIn('"genderLabel": "Male Only"', list_res.content.decode('utf-8'))
+
+        # Changing gender on edit clears incompatible assigned students and active sessions.
+        female = self.make_student(self.school, 'ST-DEL-F')
+        female.gender = 'Female'
+        female.active_session_token = 'SESS-TEMP'
+        female.session_device_id = device.device_id
+        female.save(update_fields=['gender', 'active_session_token', 'session_device_id'])
+        device.allowed_gender = 'All'
+        device.assigned_student = female
+        device.save(update_fields=['allowed_gender', 'assigned_student'])
+        device.assigned_students.add(self.student, female)
+        edit_res = self.client.post(f'{route}?id={device.device_id}', {
+            'device_id': device.device_id, 'deviceName': 'Library Terminal', 'school': self.school.code,
+            'policy': 'warden', 'allowed_gender': 'Male', 'wingLocation': 'Library Wing',
+        })
+        self.assertEqual(edit_res.status_code, 302)
+        device.refresh_from_db()
+        female.refresh_from_db()
+        self.assertCountEqual(list(device.assigned_students.values_list('pk', flat=True)), [self.student.pk])
+        self.assertIsNone(device.assigned_student)
+        self.assertIsNone(female.active_session_token)
+
+        # Delete works from both /super-admin/devices/action/ (form) and /super-admin/devices/delete/ (JSON).
+        self.assertEqual(self.client.post('/super-admin/devices/delete/', {'ids': ['UNKNOWN']}, content_type='application/json').status_code, 404)
+        self.assertEqual(self.client.post('/super-admin/devices/action/', {'device_id': device.device_id, 'action': 'delete'}).status_code, 302)
+        self.assertFalse(KioskDevice.objects.filter(pk=device.pk).exists())
+        self.assertTrue(SystemAuditLog.objects.filter(target_domain='KioskDevice', target_id=device.device_id, action_type='DELETE').exists())
+
+        extra = KioskDevice.objects.create(device_id='DEV-DEL-2', school=self.school, name='Extra Booth')
+        del_json = self.client.post('/super-admin/devices/delete/', {'ids': [extra.device_id]}, content_type='application/json')
+        self.assertEqual(del_json.status_code, 200)
+        self.assertEqual(del_json.json()['deleted'], 1)
+        self.assertFalse(KioskDevice.objects.filter(device_id='DEV-DEL-2').exists())
+
+    def test_manual_validity_is_audited_and_only_settled_payments_count_as_revenue(self):
+        from .calling_services import RechargeService
+
+        self.school.billing_plan_type = 'validity'
+        self.school.save(update_fields=['billing_plan_type'])
+        self.client.force_login(self.hq)
+        page = '/super-admin/recharges/overview.html'
+        allocation = {'action': 'allocate', 'plan_type': 'validity', 'validity_days': '7',
+                      'target_code': self.student.code, 'amount': '100'}
+        self.assertEqual(self.client.post(page, allocation).status_code, 302)
+        recharge = StudentRecharge.objects.get()
+        self.assertEqual(recharge.validity_days_added, 7)
+        self.assertEqual(recharge.amount, 0)
+        self.assertFalse(FinancialTransaction.objects.exists())
+        self.assertEqual(self.client.get('/super-admin/dashboard.html').context['total_revenue'], '0.00')
+        self.assertTrue(SystemAuditLog.objects.filter(target_id=recharge.recharge_id).exists())
+
+        plan = RechargePlan.objects.create(
+            code='PAY-VALIDITY', name='Validity', price='42.75', plan_type='validity',
+            validity_days=7, school=self.school, status='Active',
+        )
+        plan.refresh_from_db()
+        for _ in range(2):
+            RechargeService.process_recharge(self.student, plan=plan, amount='42.75', payment_reference='verified')
+        self.assertEqual(FinancialTransaction.objects.count(), 1)
+        self.assertEqual(self.client.get('/super-admin/dashboard.html').context['total_revenue'], '42.75')
+        self.assertContains(self.client.get('/super-admin/payments/overview.html'), '₹42.75')
+
+    def test_school_and_franchise_onboarding_require_explicit_strong_passwords(self):
+        self.client.force_login(self.hq)
+        school_path = '/super-admin/schools/add.html'
+        school = {'name': 'Fresh School', 'code': 'FRESH', 'city': 'Delhi', 'username': 'fresh-school'}
+        franchise_path = '/super-admin/franchises/add.html'
+        franchise = {'name': 'Fresh Franchise', 'code': 'FRESH-FR', 'username': 'fresh-franchise'}
+        for path, data in ((school_path, school), (franchise_path, franchise)):
+            page = self.client.get(path)
+            self.assertContains(page, 'type="password"')
+            self.assertNotContains(page, 'value="12345"')
+            self.assertEqual(self.client.post(path, data).status_code, 400)
+            self.assertEqual(self.client.post(path, {**data, 'password': '12345'}).status_code, 400)
+            self.assertFalse(get_user_model().objects.filter(username=data['username']).exists())
+            self.assertEqual(self.client.post(path, {**data, 'password': 'BluePebble!7Marine'}).status_code, 302)
+            user = get_user_model().objects.get(username=data['username'])
+            self.assertTrue(user.check_password('BluePebble!7Marine'))
+        self.assertCountEqual(SystemAuditLog.objects.values_list('target_domain', flat=True), ['School', 'Franchise'])
+
+    def test_headquarters_roles_enforce_module_permissions_and_revocation(self):
+        staff = get_user_model().objects.create_user('finance-staff', is_staff=True)
+        self.client.force_login(self.hq)
+        route = '/super-admin/settings/roles.html'
+        self.assertContains(self.client.get(route), 'Role &amp; Permission Management')
+        result = self.client.post(route, {'action': 'save', 'name': 'Finance', 'members': [staff.pk],
+                                          'permissions': ['view_campussubscription']})
+        self.assertEqual(result.status_code, 302)
+        group = Group.objects.get(name='HQ: Finance')
+        self.assertTrue(staff.groups.filter(pk=group.pk).exists())
+        delegated = Client()
+        delegated.force_login(staff)
+        self.assertContains(delegated.get('/super-admin/dashboard.html'), 'Assigned Modules')
+        self.assertEqual(delegated.get('/super-admin/subscriptions/overview.html').status_code, 200)
+        self.assertEqual(delegated.post('/super-admin/subscriptions/create.html').status_code, 403)
+        self.assertEqual(delegated.get('/super-admin/devices/list.html').status_code, 403)
+        self.assertEqual(delegated.get(route).status_code, 403)
+        self.assertEqual(delegated.get('/admin/').status_code, 403)
+        self.assertEqual(delegated.get(f'/api/school/{self.school.code}/call-data/').status_code, 403)
+        update = {'action': 'save', 'name': 'Finance', 'members': [staff.pk], 'permissions': ['change_campussubscription']}
+        self.assertEqual(self.client.post(f'{route}?id={group.pk}', update).status_code, 302)
+        self.assertEqual(delegated.get('/super-admin/subscriptions/create.html').status_code, 200)
+        self.assertEqual(self.client.post(f'{route}?id={group.pk}', {'action': 'delete'}).status_code, 302)
+        self.assertEqual(delegated.get('/super-admin/subscriptions/overview.html').status_code, 403)
+        self.assertEqual(SystemAuditLog.objects.filter(target_domain='Headquarters Roles').count(), 3)
 
     def test_franchise_student_report_screen_and_export_share_filtered_totals(self):
         when = timezone.now() - timedelta(days=3)
@@ -329,27 +473,118 @@ class ReleaseAccessTests(TestCase):
 
     @override_settings(CALL_GATEWAY_SECRET='local-callback-test')
     def test_enrollment_and_shared_assignment_work_without_allowing_bare_device_id(self):
+        kiosk = Client()
+        direct = kiosk.post('/api/v1/kiosk/device/enroll/', {
+            'device_id': 'DEV-TEST-ENROLL-99',
+            'name': 'Google Pixel 8',
+            'allowed_gender': 'Male',
+            'school_code': self.school.code,
+        }, content_type='application/json')
+        self.assertEqual(direct.status_code, 200)
+        direct_json = direct.json()
+        self.assertEqual(direct_json['status'], 'success')
+        self.assertEqual(direct_json['device_id'], 'DEV-TEST-ENROLL-99')
+        self.assertEqual(direct_json['name'], 'Google Pixel 8')
+        self.assertEqual(direct_json['allowed_gender'], 'Male')
+        self.assertTrue(direct_json['device_token'])
+
+        # Re-enrolling an active tablet without X-Device-Token or enrollment_token is blocked;
+        # heartbeat without X-Device-Token fails 401 and succeeds with X-Device-Token.
+        self.assertEqual(kiosk.post('/api/v1/kiosk/device/enroll/', {
+            'device_id': 'DEV-TEST-ENROLL-99',
+            'school_code': self.school.code,
+        }, content_type='application/json').status_code, 401)
+        self.assertEqual(kiosk.post('/api/v1/kiosk/device/heartbeat/', {
+            'device_id': 'DEV-TEST-ENROLL-99',
+        }, content_type='application/json').status_code, 401)
+        self.assertEqual(kiosk.post('/api/v1/kiosk/device/heartbeat/', {
+            'device_id': 'DEV-TEST-ENROLL-99',
+            'battery_level': 90,
+        }, content_type='application/json', HTTP_X_DEVICE_TOKEN=direct_json['device_token']).status_code, 200)
+        self.assertEqual(kiosk.post('/api/v1/kiosk/device/heartbeat/', {
+            'device_token': direct_json['device_token'],
+            'battery_level': 84,
+            'signal_strength': 'Wi-Fi (-54 dBm)',
+            'kiosk_mode_locked': True,
+        }, content_type='application/json').status_code, 200)
+
+        female_student = self.make_student(self.school, 'ST-FEM')
+        female_student.gender = 'Female'
+        female_student.save(update_fields=['gender'])
+        self.assertEqual(kiosk.post('/api/student/auth/', {
+            'device_id': 'DEV-TEST-ENROLL-99',
+            'student_code': female_student.code,
+            'pin': female_student.pin,
+        }, content_type='application/json', HTTP_X_DEVICE_TOKEN=direct_json['device_token']).status_code, 403)
+        self.assertEqual(kiosk.post('/api/v1/kiosk/device/enroll/', {
+            'device_id': 'DEV-TEST-ENROLL-99',
+            'school_code': self.other.code,
+        }, content_type='application/json').status_code, 403)
+
         device = KioskDevice.objects.create(device_id='STAGED', school=self.school, name='Staged kiosk', assignment_type='Student')
         second = self.make_student(self.school, 'ST3')
         second.calling_code = '4321'
         second.save(update_fields=['calling_code'])
         device.assigned_students.add(self.student, second)
-        kiosk = Client()
         payload = {'device_id': device.device_id, 'school_code': self.school.code}
-        self.assertEqual(kiosk.post('/api/device/enroll/', payload, content_type='application/json').status_code, 401)
         self.client.force_login(self.hq)
         device_action = '/super-admin/devices/action/'
         issue = self.client.post(device_action, {'device_id':device.device_id, 'action':'issue_enrollment'})
         self.assertEqual(issue.headers['Cache-Control'], 'no-store')
+        self.assertEqual(kiosk.post('/api/device/enroll/', payload, content_type='application/json').status_code, 401)
         payload['enrollment_token'] = issue.context['token']
         self.assertEqual(kiosk.post('/api/device/enroll/', {**payload, 'school_code':self.other.code}, content_type='application/json').status_code, 403)
-        response = kiosk.post('/api/device/enroll/', payload, content_type='application/json')
-        token = response.json()['device_token']
+        enroll_payload = {
+            **payload,
+            'manufacturer': 'Xiaomi',
+            'hardware_model': 'Pad 6',
+            'os_version': 'Android 14',
+            'serial_number': 'REAL-SN-9001',
+            'battery_level': 88,
+            'signal_strength': 'Wi-Fi (-52 dBm)',
+            'kiosk_mode_locked': True,
+        }
+        response = kiosk.post('/api/device/enroll/', enroll_payload, content_type='application/json')
+        self.assertEqual(response.status_code, 200)
+        enrolled_json = response.json()
+        self.assertEqual(enrolled_json['hardware_model'], 'Pad 6')
+        self.assertNotIn('manufacturer', enrolled_json)
+        self.assertNotIn('os_version', enrolled_json)
+        self.assertNotIn('app_version', enrolled_json)
+        token = enrolled_json['device_token']
         self.assertEqual(kiosk.post('/api/device/enroll/', payload, content_type='application/json').status_code, 401)
         config = f'/api/device/{device.device_id}/config/'
         self.assertEqual(kiosk.get(config).status_code, 401)
         headers = {'HTTP_X_DEVICE_TOKEN':token}
-        self.assertCountEqual(kiosk.get(config, **headers).json()['assigned_students'], [self.student.code, second.code])
+        cfg_json = kiosk.get(config, **headers).json()
+        self.assertCountEqual(cfg_json['assigned_students'], [self.student.code, second.code])
+        self.assertEqual(cfg_json['hardware_model'], 'Pad 6')
+
+        hb_bad = kiosk.post(
+            '/api/v1/kiosk/device/heartbeat/',
+            {'device_id': device.device_id, 'battery_level': 150},
+            content_type='application/json', **headers,
+        )
+        self.assertEqual(hb_bad.status_code, 400)
+        hb_ok = kiosk.post(
+            '/api/v1/kiosk/device/heartbeat/',
+            {'device_id': device.device_id, 'battery_level': 79, 'signal_strength': 'Wi-Fi (-55 dBm)'},
+            content_type='application/json', **headers,
+        )
+        self.assertEqual(hb_ok.status_code, 200)
+        device.refresh_from_db()
+        self.assertEqual(device.manufacturer, 'Xiaomi')
+        self.assertEqual(device.hardware_model, 'Pad 6')
+        self.assertEqual(device.os_version, 'Android 14')
+        self.assertEqual(device.serial_number, 'REAL-SN-9001')
+        self.assertEqual(device.app_version, '')
+        self.assertEqual(device.battery_level, 79)
+        self.assertEqual(device.signal_strength, 'Wi-Fi (-55 dBm)')
+        self.assertTrue(device.kiosk_mode_locked)
+        detail = self.client.get(f'/super-admin/devices/details.html?id={device.device_id}')
+        self.assertContains(detail, 'Xiaomi Pad 6')
+        self.assertContains(detail, 'Android 14')
+        self.assertContains(detail, '79%')
 
         from unittest.mock import patch
         from .calling_services import CallingScheduleEngine
