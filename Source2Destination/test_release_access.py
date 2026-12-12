@@ -869,3 +869,83 @@ class AuditRegressionTests(TestCase):
         )
         self.assertEqual(expired_refresh.status_code, 401)
         self.assertEqual(expired_refresh.json()['error'], 'SESSION_EXPIRED')
+
+    def test_student_call_history_post_saves_record_and_returns_in_get(self):
+        import json
+        from datetime import timedelta
+        from django.utils import timezone
+        from .models import CallRecord, DeviceAssignment, Guardian, KioskDevice, Student
+
+        enroll = self.client.post(
+            '/api/device/enroll/',
+            data=json.dumps({
+                'device_id': 'DEV-HIS-01',
+                'name': 'Pixel 8',
+                'allowed_gender': 'Male',
+                'school_code': self.school.code,
+            }),
+            content_type='application/json',
+        )
+        device_token = enroll.json()['device_token']
+        device = KioskDevice.objects.get(device_id='DEV-HIS-01')
+
+        student = Student.objects.create(
+            code='STU-HIS-1',
+            calling_code='5522',
+            name='Aarav Mehta',
+            gender='Male',
+            school=self.school,
+            class_name='Grade 10',
+            guardian_name='Raj Mehta',
+            primary_phone='+919810100088',
+            pin='',
+            validity_expiry=timezone.localdate() + timedelta(days=30),
+        )
+        Guardian.objects.create(
+            code='GRD-HIS-1',
+            school=self.school,
+            student=student,
+            name='Raj Mehta',
+            father_phone='+919810100088',
+            status='Active',
+        )
+        DeviceAssignment.objects.create(school=self.school, student=student, device=device, assigned_by='Principal Audit')
+
+        auth = self.client.post(
+            '/api/student/auth/',
+            data=json.dumps({'device_id': 'DEV-HIS-01', 'student_code': 'STU-HIS-1'}),
+            content_type='application/json',
+            HTTP_X_DEVICE_TOKEN=device_token,
+        )
+        session_token = auth.json()['session_token']
+
+        post_res = self.client.post(
+            '/api/student/STU-HIS-1/history/',
+            data=json.dumps({
+                'call': {
+                    'call_id': 'CAL-POST-TEST-1',
+                    'parent_id': 'GRD-HIS-1',
+                    'date': '2026-12-05',
+                    'time': '16:25:00',
+                    'call_duration': 150,
+                    'call_connected': True,
+                    'call_end': '16:27:30',
+                }
+            }),
+            content_type='application/json',
+            HTTP_X_DEVICE_TOKEN=device_token,
+            HTTP_AUTHORIZATION=f'Bearer {session_token}',
+        )
+        self.assertEqual(post_res.status_code, 201, post_res.content)
+        self.assertEqual(post_res.json()['status'], 'saved')
+        self.assertEqual(post_res.json()['call']['call_id'], 'CAL-POST-TEST-1')
+        self.assertEqual(post_res.json()['call']['parent_id'], 'GRD-HIS-1')
+        self.assertTrue(CallRecord.objects.filter(call_id='CAL-POST-TEST-1').exists())
+
+        get_res = self.client.get(
+            '/api/student/STU-HIS-1/history/',
+            HTTP_X_DEVICE_TOKEN=device_token,
+            HTTP_AUTHORIZATION=f'Bearer {session_token}',
+        )
+        self.assertEqual(get_res.status_code, 200)
+        self.assertEqual(get_res.json()['history'][0]['call_id'], 'CAL-POST-TEST-1')

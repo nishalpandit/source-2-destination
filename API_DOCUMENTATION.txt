@@ -265,14 +265,42 @@ Unconnected reservations close automatically on the next login attempt after sta
 
 8. Student call history
 GET /api/student/<student_code>/history/?limit=20
+POST /api/student/<student_code>/history/
 Authorization: Bearer <current student session token>
 X-Device-Token: <device_token>
 
-Returns student_code and history (call_id, parent_id, date, time, call_duration,
-call_connected, call_end). The server writes history during signed settlement.
+GET returns student_code and history (call_id, parent_id, date, time, call_duration,
+call_connected, call_end).
+
+POST Request:
+{
+  "call_id": "CAL-POST-TEST-1",
+  "parent_id": "GRD-501",
+  "date": "2026-12-05",
+  "time": "16:25:00",
+  "call_duration": 150,
+  "call_connected": true,
+  "call_end": "16:27:30"
+}
+(Also accepts nested {"call": {...}}.)
+
+POST Response (201 Created):
+{
+  "status": "saved",
+  "student_code": "STU-4001",
+  "call": {
+    "call_id": "CAL-POST-TEST-1",
+    "parent_id": "GRD-501",
+    "date": "2026-12-05",
+    "time": "16:25:00",
+    "call_duration": 150,
+    "call_connected": true,
+    "call_end": "16:27:30"
+  }
+}
 
 Protected profile, contacts, schedule, validity, history, whitelist, and SOS endpoints
-also require the current student Bearer token together with X-Device-Token. After authorization the token cannot be reused.
+also require the current student Bearer token together with X-Device-Token.
 
 9. Kiosk Configuration
 url: http://192.168.1.52:8000/api/device/8f3b2a1c0d9e4567/config/

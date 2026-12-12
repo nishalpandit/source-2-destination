@@ -687,8 +687,117 @@ def student_call_history(request, student_code):
     if not _student_session_valid(request, student):
         return JsonResponse({"error": "SESSION_EXPIRED", "require_reauth": True, "redirect_to": "login"}, status=401)
 
+    if request.method == "POST":
+        from datetime import datetime as dt, timedelta
+        import math
+        payload = _parse_request_data(request)
+        call_data = payload.get('call') if isinstance(payload.get('call'), dict) else payload
+
+        call_id = str(call_data.get('call_id') or '').strip()
+        if not call_id:
+            call_id = f"CAL-{timezone.localtime().strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(3).upper()}"
+
+        existing = CallRecord.objects.filter(call_id=call_id).first()
+        if existing:
+            if existing.student_id != student.pk:
+                return JsonResponse({"error": "CALL_ID_CONFLICT", "message": "call_id already belongs to another student."}, status=409)
+            local_start = timezone.localtime(existing.start_time)
+            local_end = timezone.localtime(existing.end_time) if existing.end_time else None
+            return JsonResponse({
+                "status": "saved",
+                "student_code": student.code,
+                "call": {
+                    "call_id": existing.call_id,
+                    "parent_id": existing.guardian.code if existing.guardian else None,
+                    "date": local_start.strftime("%Y-%m-%d"),
+                    "time": local_start.strftime("%H:%M:%S"),
+                    "call_duration": existing.duration_seconds,
+                    "call_connected": bool(existing.call_status == 'Completed' or existing.duration_seconds > 0),
+                    "call_end": local_end.strftime("%H:%M:%S") if local_end else None,
+                },
+            }, status=200)
+
+        try:
+            duration_seconds = read_integer(call_data.get('call_duration', 0), 'call_duration', 0, 86400)
+        except ValidationError as exc:
+            return JsonResponse({"error": "INVALID_DURATION", "message": str(exc)}, status=400)
+
+        raw_connected = call_data.get('call_connected')
+        if raw_connected is None:
+            connected = duration_seconds > 0
+        elif isinstance(raw_connected, bool):
+            connected = raw_connected
+        elif isinstance(raw_connected, str) and raw_connected.strip().lower() in ('true', 'false', '1', '0'):
+            connected = raw_connected.strip().lower() in ('true', '1')
+        else:
+            return JsonResponse({"error": "INVALID_CALL_CONNECTED", "message": "call_connected must be a boolean."}, status=400)
+
+        parent_id = str(call_data.get('parent_id') or '').strip()
+        guardian = student.guardian_contacts.filter(code__iexact=parent_id).first() if parent_id else None
+        destination_number = str(call_data.get('phone') or call_data.get('destination_number') or '').strip()
+        if not destination_number:
+            if guardian:
+                destination_number = guardian.father_phone or guardian.mother_phone or guardian.emergency_phone or ''
+            else:
+                destination_number = student.primary_phone or student.secondary_phone or ''
+
+        tz = CallingDurationEngine._school_tz(student)
+        now_local = timezone.localtime(timezone.now(), tz)
+        date_str = str(call_data.get('date') or '').strip() or now_local.strftime("%Y-%m-%d")
+        time_str = str(call_data.get('time') or '').strip() or now_local.strftime("%H:%M:%S")
+        end_str = str(call_data.get('call_end') or '').strip()
+
+        parsed_start = None
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+            try:
+                parsed_start = timezone.make_aware(dt.strptime(f"{date_str} {time_str}", fmt), tz)
+                break
+            except ValueError:
+                continue
+        if parsed_start is None:
+            return JsonResponse({"error": "INVALID_DATETIME", "message": "Use YYYY-MM-DD for date and HH:MM:SS for time."}, status=400)
+
+        parsed_end = parsed_start + timedelta(seconds=duration_seconds)
+        if end_str:
+            for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+                try:
+                    parsed_end = timezone.make_aware(dt.strptime(f"{date_str} {end_str}", fmt), tz)
+                    break
+                except ValueError:
+                    continue
+
+        record = CallRecord.objects.create(
+            call_id=call_id,
+            school=student.school,
+            student=student,
+            guardian=guardian,
+            destination_number=destination_number[:32],
+            call_type='Mother' if (guardian and guardian.mother_phone and destination_number == guardian.mother_phone) else 'Father',
+            device_id=(student.session_device_id or str(payload.get('device_id') or '')).strip()[:64] or 'Kiosk',
+            start_time=parsed_start,
+            end_time=parsed_end,
+            duration_seconds=duration_seconds,
+            minutes_deducted=math.ceil(duration_seconds / 60) if duration_seconds > 0 else 0,
+            call_status='Completed' if connected else 'No Answer',
+        )
+        local_start = timezone.localtime(record.start_time, tz)
+        local_end = timezone.localtime(record.end_time, tz)
+        return JsonResponse({
+            "status": "saved",
+            "student_code": student.code,
+            "call": {
+                "call_id": record.call_id,
+                "parent_id": guardian.code if guardian else (parent_id or None),
+                "date": local_start.strftime("%Y-%m-%d"),
+                "time": local_start.strftime("%H:%M:%S"),
+                "call_duration": record.duration_seconds,
+                "call_connected": connected,
+                "call_end": local_end.strftime("%H:%M:%S"),
+            },
+        }, status=201)
+
     if request.method != "GET":
-        return JsonResponse({"error": "METHOD_NOT_ALLOWED", "message": "GET required."}, status=405)
+        return JsonResponse({"error": "METHOD_NOT_ALLOWED", "message": "GET or POST required."}, status=405)
 
     try:
         limit = min(max(1, int(request.GET.get('limit') or 20)), 100)
