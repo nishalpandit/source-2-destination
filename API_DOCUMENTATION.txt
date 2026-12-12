@@ -78,7 +78,7 @@ Response :
 {
   "status": "authenticated",
   "session_token": "SESS-8A3F9B21C4D0E1",
-  "auto_logout_after_call": true,
+  "auto_logout_after_call": false,
   "student": {
     "code": "STU-DV-1023",
     "name": "Shaurya Gill",
@@ -128,7 +128,7 @@ Response (403 Forbidden — Student Not Assigned):
 
 3b. Refresh Student Session Token
 Rotates and extends an active student kiosk session before the 15-minute window expires.
-Sessions already cleared by post-call auto-logout or past 15 minutes return 401 SESSION_EXPIRED.
+Sessions past 15 minutes return 401 SESSION_EXPIRED.
 
 url: http://192.168.1.52:8000/api/student/refresh/  (alias: /api/v1/kiosk/student/refresh/)
 method: POST
@@ -146,7 +146,7 @@ Response (200 OK):
   "status": "refreshed",
   "session_token": "SESS-NEW_TOKEN_HERE",
   "expires_in_seconds": 900,
-  "auto_logout_after_call": true,
+  "auto_logout_after_call": false,
   "student_code": "STU-DV-1023"
 }
 

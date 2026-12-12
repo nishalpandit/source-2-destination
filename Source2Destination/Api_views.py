@@ -410,7 +410,7 @@ def student_auth(request):
     return JsonResponse({
         "status": "authenticated",
         "session_token": session_token,
-        "auto_logout_after_call": True,
+        "auto_logout_after_call": False,
         "student": {
             "code": student.code,
             "name": student.name,
@@ -510,7 +510,7 @@ def student_refresh(request):
         "status": "refreshed",
         "session_token": new_token,
         "expires_in_seconds": 900,
-        "auto_logout_after_call": True,
+        "auto_logout_after_call": False,
         "student_code": student.code,
     })
 

@@ -71,10 +71,10 @@ class CallingPlanTests(TestCase):
         RechargeService.process_recharge(self.student, validity_days=7)
         self.assertEqual(self.login(pin='').status_code, 401)
         token, data = self.start(300)
-        self.assertEqual(self.authorize(token).status_code, 401)
+        self.assertEqual(self.authorize(token).status_code, 403)
         self.assertEqual(self.login().status_code, 409)
         self.assertEqual(self.post('/api/call/terminate/', {**data, 'duration_seconds': 1}).status_code, 401)
-        self.assertEqual(self.finish(data, 300).json()['redirect_to'], 'login')
+        self.assertFalse(self.finish(data, 300).json()['require_reauth'])
         _, data = self.start(300)
         self.assertEqual(self.finish(data, 273).status_code, 200)
         _, data = self.start(27)
@@ -122,7 +122,7 @@ class CallingPlanTests(TestCase):
             **data, 'duration_seconds': 30,
         }).json()['remaining_seconds'], 5970)
         self.assertEqual(CallRecord.objects.count(), 1)
-        self.assertEqual(self.authorize(token).status_code, 401)
+        self.assertNotEqual(self.authorize(token).status_code, 401)
         self.student.refresh_from_db()
         self.assertEqual(self.student.wallet_balance, Decimal('99.50'))
 

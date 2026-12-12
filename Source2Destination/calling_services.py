@@ -665,10 +665,6 @@ class CallSessionManager:
             billing_type=student.school.billing_plan_type, rate=student.school.rate_per_minute,
             allowed_seconds=seconds, start_by=min(deadline, now + timedelta(seconds=60)), policy_deadline=deadline,
         )
-        student.active_session_token = None
-        student.session_started_at = None
-        student.session_device_id = ''
-        student.save(update_fields=['active_session_token', 'session_started_at', 'session_device_id'])
         return {
             "authorized": True, "call_id": str(session.call_id), "max_seconds": seconds,
             "start_by": session.start_by.isoformat(), "destination": destination,
@@ -761,6 +757,6 @@ class CallSessionManager:
             "minutes_deducted": round(session.duration_seconds / 60, 2) if remaining is not None else 0,
             "amount_deducted": float(session.charged_amount), "remaining_seconds": remaining,
             "remaining_minutes": round(remaining / 60, 2) if remaining is not None else student.remaining_minutes,
-            "wallet_balance": float(student.wallet_balance), "session_expired": True,
-            "require_reauth": True, "redirect_to": "login",
+            "wallet_balance": float(student.wallet_balance), "session_expired": False,
+            "require_reauth": False, "redirect_to": None,
         }
