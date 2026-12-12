@@ -438,6 +438,83 @@ def student_auth(request):
     })
 
 
+@csrf_exempt
+@transaction.atomic
+def student_refresh(request):
+    """Rotate and extend an active student kiosk session token before it expires."""
+    if request.method != "POST":
+        return JsonResponse(
+            {"error": "METHOD_NOT_ALLOWED", "message": "POST required for session refresh."},
+            status=405,
+        )
+
+    data = _parse_request_data(request)
+    device_id = data.get('device_id', '')
+    if not isinstance(device_id, str):
+        return JsonResponse({'error': 'INVALID_DEVICE_ID', 'message': 'device_id must be text.'}, status=400)
+    device_id = device_id.strip()
+
+    device = _registered_device(request, device_id or None, body_token=data.get('device_token'))
+    if not device:
+        if not device_id and not request.headers.get('X-Device-Token') and not data.get('device_token'):
+            return JsonResponse({"error": "MISSING_DEVICE_ID", "message": "device_token or device_id is required."}, status=400)
+        return JsonResponse({"error": "INVALID_DEVICE_CREDENTIAL"}, status=401)
+
+    student_code = data.get('student_code') or data.get('code', '')
+    if type(student_code) is int and 1000 <= student_code <= 9999:
+        student_code = str(student_code)
+    if not isinstance(student_code, str) or not student_code.strip():
+        return JsonResponse({"error": "MISSING_STUDENT_CODE", "message": "student_code is required."}, status=400)
+    student_code = student_code.strip()
+
+    session_token = _bearer(request) or str(data.get('session_token') or '').strip()
+    if not session_token:
+        return JsonResponse({"error": "SESSION_EXPIRED", "require_reauth": True, "redirect_to": "login"}, status=401)
+
+    student = Student.objects.select_for_update().select_related('school').filter(
+        Q(code=student_code) | Q(calling_code=student_code),
+        school=device.school,
+    ).first()
+    if not student:
+        return JsonResponse(
+            {"error": "INVALID_STUDENT", "message": f"Student code {student_code} does not exist at {device.school.name}."},
+            status=401,
+        )
+
+    now = timezone.now()
+    if (
+        not student.active_session_token
+        or not hmac.compare_digest(session_token.encode(), student.active_session_token.encode())
+        or student.session_device_id != device.device_id
+        or not student.session_started_at
+        or student.session_started_at <= now - timedelta(minutes=15)
+    ):
+        return JsonResponse({"error": "SESSION_EXPIRED", "require_reauth": True, "redirect_to": "login"}, status=401)
+
+    if student.status != 'Active' or student.code_status != 'Active':
+        return JsonResponse(
+            {"error": "ACCOUNT_INACTIVE", "message": f"Student account is currently {student.status}."},
+            status=403,
+        )
+
+    eligibility = device_eligibility(device, student)
+    if eligibility:
+        return JsonResponse({"error": eligibility}, status=403)
+
+    new_token = f"SESS-{secrets.token_urlsafe(18)}"
+    student.active_session_token = new_token
+    student.session_started_at = now
+    student.save(update_fields=['active_session_token', 'session_started_at'])
+
+    return JsonResponse({
+        "status": "refreshed",
+        "session_token": new_token,
+        "expires_in_seconds": 900,
+        "auto_logout_after_call": True,
+        "student_code": student.code,
+    })
+
+
 def student_profile(request, student_code):
     """Fetch student quota, minutes balance, and calling status."""
     student = Student.objects.filter(

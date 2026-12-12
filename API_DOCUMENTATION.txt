@@ -58,7 +58,7 @@ X-Device-Token: <device_token>   (or send "device_token" in JSON body instead of
 }
 
 Updates online status, last_heartbeat, and any reported real hardware/runtime telemetry fields.
-Returns HTTP 200 {"status":"online","last_heartbeat":"<ISO 8601>"} for the authenticated device.
+Returns HTTP 200 {"status":"online","last_heartbeat":"<ISO 8601>"} for the authenticated device. 
 Missing, incorrect or revoked credentials return HTTP 401. A device ID is not a credential.
 Blocking a device revokes its stored credential and active student sessions. After it is allowed
 to enroll again, issue a new enrollment token.
@@ -123,6 +123,31 @@ Response (403 Forbidden — Student Not Assigned):
 {
   "error": "HARDWARE_MISMATCH",
   "message": "Student Priya Nair (STU-4010) is not assigned to device DEV-TEST-ENROLL-99. Login rejected."
+}
+
+
+3b. Refresh Student Session Token
+Rotates and extends an active student kiosk session before the 15-minute window expires.
+Sessions already cleared by post-call auto-logout or past 15 minutes return 401 SESSION_EXPIRED.
+
+url: http://192.168.1.52:8000/api/student/refresh/  (alias: /api/v1/kiosk/student/refresh/)
+method: POST
+headers: Content-Type: application/json, Authorization: Bearer <session_token>, X-Device-Token: <device_token>
+
+Request:
+{
+  "device_id": "8f3b2a1c0d9e4567",
+  "student_code": "STU-DV-1023"
+}
+(Alternatively, "session_token" and "device_token" may be passed in the JSON body.)
+
+Response (200 OK):
+{
+  "status": "refreshed",
+  "session_token": "SESS-NEW_TOKEN_HERE",
+  "expires_in_seconds": 900,
+  "auto_logout_after_call": true,
+  "student_code": "STU-DV-1023"
 }
 
 

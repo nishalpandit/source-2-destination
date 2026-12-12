@@ -784,3 +784,88 @@ class AuditRegressionTests(TestCase):
         notif_get = self.client.get('/super-admin/settings/notifications.html')
         self.assertEqual(notif_get.status_code, 200)
         self.assertIn('notification_logs', notif_get.context)
+
+    def test_student_refresh_rotates_active_session_and_rejects_expired(self):
+        import json
+        from datetime import timedelta
+        from django.utils import timezone
+        from .models import DeviceAssignment, KioskDevice, Student
+
+        enroll = self.client.post(
+            '/api/device/enroll/',
+            data=json.dumps({
+                'device_id': 'DEV-REF-01',
+                'name': 'Pixel 8',
+                'allowed_gender': 'Male',
+                'school_code': self.school.code,
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(enroll.status_code, 200)
+        device_token = enroll.json()['device_token']
+        device = KioskDevice.objects.get(device_id='DEV-REF-01')
+
+        student = Student.objects.create(
+            code='STU-REF-1',
+            calling_code='5511',
+            name='Kabir Singh',
+            gender='Male',
+            school=self.school,
+            class_name='Grade 10',
+            guardian_name='Raj Singh',
+            primary_phone='+919810100099',
+            pin='',
+            validity_expiry=timezone.localdate() + timedelta(days=30),
+        )
+        DeviceAssignment.objects.create(school=self.school, student=student, device=device, assigned_by='Principal Audit')
+
+        auth = self.client.post(
+            '/api/student/auth/',
+            data=json.dumps({'device_id': 'DEV-REF-01', 'student_code': 'STU-REF-1'}),
+            content_type='application/json',
+            HTTP_X_DEVICE_TOKEN=device_token,
+        )
+        self.assertEqual(auth.status_code, 200)
+        old_token = auth.json()['session_token']
+
+        refreshed = self.client.post(
+            '/api/student/refresh/',
+            data=json.dumps({'device_id': 'DEV-REF-01', 'student_code': 'STU-REF-1'}),
+            content_type='application/json',
+            HTTP_X_DEVICE_TOKEN=device_token,
+            HTTP_AUTHORIZATION=f'Bearer {old_token}',
+        )
+        self.assertEqual(refreshed.status_code, 200)
+        new_token = refreshed.json()['session_token']
+        self.assertNotEqual(new_token, old_token)
+        self.assertEqual(refreshed.json()['expires_in_seconds'], 900)
+
+        # Old token must no longer work
+        old_profile = self.client.get(
+            '/api/student/STU-REF-1/profile/',
+            HTTP_X_DEVICE_TOKEN=device_token,
+            HTTP_AUTHORIZATION=f'Bearer {old_token}',
+        )
+        self.assertEqual(old_profile.status_code, 401)
+
+        # New token works
+        new_profile = self.client.get(
+            '/api/student/STU-REF-1/profile/',
+            HTTP_X_DEVICE_TOKEN=device_token,
+            HTTP_AUTHORIZATION=f'Bearer {new_token}',
+        )
+        self.assertEqual(new_profile.status_code, 200)
+
+        # Expired session cannot be refreshed
+        Student.objects.filter(pk=student.pk).update(
+            session_started_at=timezone.now() - timedelta(minutes=16)
+        )
+        expired_refresh = self.client.post(
+            '/api/v1/kiosk/student/refresh/',
+            data=json.dumps({'device_id': 'DEV-REF-01', 'student_code': 'STU-REF-1'}),
+            content_type='application/json',
+            HTTP_X_DEVICE_TOKEN=device_token,
+            HTTP_AUTHORIZATION=f'Bearer {new_token}',
+        )
+        self.assertEqual(expired_refresh.status_code, 401)
+        self.assertEqual(expired_refresh.json()['error'], 'SESSION_EXPIRED')
