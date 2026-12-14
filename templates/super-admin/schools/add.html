@@ -40,7 +40,7 @@
               <div class="s2d-form-section">
                 <div class="form-section-meta">
                   <h3>School Identity &amp; Location</h3>
-                  <p>Official institution registration details and physical campus address.</p>
+                  <p>Official institution registration details, affiliation board, and physical campus address.</p>
                 </div>
                 <div class="row g-3">
                   <div class="col-md-8 s2d-field">
@@ -52,6 +52,19 @@
                     <label class="s2d-label" for="school_code">Campus Short Code <span class="req-star">*</span></label>
                     <input type="text" id="school_code" name="code" class="s2d-input mono-code" placeholder="e.g. DOON-01" required>
                     <span class="field-hint">Unique identifier used for student codes and kiosk enrollment.</span>
+                  </div>
+                  <div class="col-md-4 s2d-field">
+                    <label class="s2d-label" for="affiliation_board">Educational Affiliation Board</label>
+                    <select id="affiliation_board" name="affiliation_board" class="s2d-select">
+                      <option value="CBSE" selected>CBSE (Central Board)</option>
+                      <option value="ICSE">ICSE / ISC</option>
+                      <option value="State Board">State Board of Education</option>
+                      <option value="IB / International">IB / Cambridge International</option>
+                    </select>
+                  </div>
+                  <div class="col-md-8 s2d-field">
+                    <label class="s2d-label" for="website">Institutional Website</label>
+                    <input type="url" id="website" name="website" class="s2d-input" placeholder="https://www.institution.edu.in">
                   </div>
                   <div class="col-md-4 s2d-field">
                     <label class="s2d-label" for="city">City <span class="req-star">*</span></label>
