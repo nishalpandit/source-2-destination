@@ -125,56 +125,6 @@
                 </div>
               </div>
 
-              <div class="s2d-form-section">
-                <div class="form-section-meta">
-                  <h3>Capacity, Subscription &amp; Calling Policies</h3>
-                  <p>Configure student capacity, subscription tier, and daily calling hours for campus kiosks.</p>
-                </div>
-                <div class="row g-3">
-                  <div class="col-md-6 s2d-field">
-                    <label class="s2d-label" for="sub_plan">Subscription Plan <span class="req-star">*</span></label>
-                    <select id="sub_plan" name="subscription_plan" class="s2d-select" required>
-                      <option value="Enterprise Boarding Annual">Enterprise Boarding Annual (850 seats)</option>
-                      <option value="Campus Growth Annual" selected>Campus Growth Annual (550 seats)</option>
-                      <option value="Standard Hostel Quarterly">Standard Hostel Quarterly (300 seats)</option>
-                    </select>
-                  </div>
-                  <div class="col-md-3 s2d-field">
-                    <label class="s2d-label" for="student_cap">Licensed Student Seats <span class="req-star">*</span></label>
-                    <input type="number" id="student_cap" name="student_seats" class="s2d-input" min="25" max="5000" value="500" required>
-                  </div>
-                  <div class="col-md-3 s2d-field">
-                    <label class="s2d-label" for="default_daily_cap">Daily Calling Limit (Mins/Student) <span class="req-star">*</span></label>
-                    <input type="number" id="default_daily_cap" name="daily_duration_cap" class="s2d-input" min="5" max="60" value="15" required>
-                  </div>
-                  <div class="col-md-4 s2d-field">
-                    <label class="s2d-label" for="calling_window_start">Calling Window Start</label>
-                    <input type="time" id="calling_window_start" name="calling_window_start" class="s2d-input" value="17:00">
-                  </div>
-                  <div class="col-md-4 s2d-field">
-                    <label class="s2d-label" for="calling_window_end">Calling Window End</label>
-                    <input type="time" id="calling_window_end" name="calling_window_end" class="s2d-input" value="19:30">
-                  </div>
-                  <div class="col-md-4 s2d-field">
-                    <label class="s2d-label" for="allowed_calling_days">Allowed Calling Days</label>
-                    <select id="allowed_calling_days" name="allowed_calling_days" class="s2d-select">
-                      <option value="All 7 Days" selected>All 7 Days</option>
-                      <option value="Weekdays Only (Mon-Fri)">Weekdays Only (Mon-Fri)</option>
-                      <option value="Weekends Only (Sat-Sun)">Weekends Only (Sat-Sun)</option>
-                    </select>
-                  </div>
-                  <div class="col-12">
-                    <div class="s2d-switch-row">
-                      <div>
-                        <div style="font-weight:600;color:var(--s2d-heading);">Activate School Tenant Immediately</div>
-                        <div class="text-secondary-s2d" style="font-size:0.77rem;">Enables immediate kiosk calling authorization and student profile provisioning.</div>
-                      </div>
-                      <label class="s2d-switch"><input type="checkbox" name="activate_immediately" checked><span class="s2d-switch-slider"></span></label>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
               <div class="form-actions-bar">
                 <div class="unsaved-indicator"><i data-lucide="alert-circle" style="width:15px;height:15px;"></i><span>Unsaved form changes</span></div>
                 <div class="d-flex gap-2 ms-auto">

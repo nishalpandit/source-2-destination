@@ -223,7 +223,7 @@ def school_add(request):
             hostel_blocks_count = read_integer(request.POST.get('hostel_blocks_count') or 4, 'Hostel blocks')
         except ValidationError as exc:
             return invalid_form(exc)
-        status = "Active" if request.POST.get('activate_immediately') else "Suspended"
+        status = "Active" if 'activate_immediately' not in request.POST or request.POST.get('activate_immediately') else "Suspended"
         admin_username = request.POST.get('username', '').strip() or f"admin_{code.lower().replace('-', '_')}"
         admin_password = request.POST.get('password', '')
         admin_email = request.POST.get('admin_email', '').strip() or f"admin@{code.lower()}.edu"
