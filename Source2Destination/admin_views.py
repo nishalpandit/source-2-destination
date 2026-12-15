@@ -524,26 +524,8 @@ def calling_schedules(request):
 
 @transaction.atomic
 def validity_rules(request):
-    """Super Admin: Global student validity and expiration rules."""
-    rule = get_global_validity_rule()
-
-    if request.method == "POST":
-        try:
-            if 'grace_hours' in request.POST:
-                rule.grace_period_hours = read_integer(request.POST['grace_hours'], 'Grace period (hours)', 0, 168)
-        except ValidationError as exc:
-            return invalid_form(exc)
-        rule.reminder_days = request.POST.get('reminder_days', rule.reminder_days)
-        rule.preserve_unused_minutes = ('preserve_unused' in request.POST) or (request.POST.get('preserve_unused_minutes') == 'on')
-        rule.auto_suspend_on_expiry = ('auto_suspend' in request.POST) or (request.POST.get('auto_suspend_on_expiry') == 'on')
-        rule.save()
-        log_admin_action(request, 'POLICY_OVERRIDE', 'Validity Rules', 'global', 'Updated student validity rules.')
-        return redirect('/super-admin/validity/rules.html')
-
-    context = {
-        "rule": rule,
-    }
-    return render(request, 'super-admin/validity/rules.html', context)
+    """Redirect legacy global validity rules screen to Plans & Recharges."""
+    return redirect('/super-admin/recharges/overview.html')
 
 
 @transaction.atomic
@@ -576,51 +558,7 @@ def validity_overview(request):
                          f'Extended validity by {days} days for {count} student accounts.')
         return redirect('/super-admin/validity/overview.html')
 
-    students_qs = Student.objects.select_related('school').order_by('-id')
-    schools = School.objects.all().order_by('name')
-
-    # Compute KPI statistics dynamically
-    valid_active = 0
-    expiring_soon = 0
-    grace_period = 0
-    expired = 0
-
-    students_data = []
-    for s in students_qs:
-        v_info = ValidityService.evaluate(s)
-        status = v_info["status"]
-        if status == "Active":
-            valid_active += 1
-        elif status == "Expiring":
-            expiring_soon += 1
-        elif status == "Grace Period":
-            grace_period += 1
-        else:
-            expired += 1
-
-        students_data.append({
-            "id": s.code,
-            "name": s.name,
-            "studentCode": s.calling_code,
-            "school": s.school.name,
-            "validityStart": s.validity_start.strftime("%Y-%m-%d") if s.validity_start else "-",
-            "validityExpiry": s.validity_expiry.strftime("%Y-%m-%d") if s.validity_expiry else "-",
-            "remainingMinutes": s.remaining_minutes,
-            "validityStatus": status,
-            "status": s.status,
-        })
-
-    context = {
-        "schools": schools,
-        "students": students_qs,
-        "students_json": json.dumps(students_data),
-        "total_count": students_qs.count(),
-        "valid_active": valid_active,
-        "expiring_soon": expiring_soon,
-        "grace_period": grace_period,
-        "expired": expired,
-    }
-    return render(request, 'super-admin/validity/overview.html', context)
+    return redirect('/super-admin/recharges/overview.html')
 
 
 @transaction.atomic

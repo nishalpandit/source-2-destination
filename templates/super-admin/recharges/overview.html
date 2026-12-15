@@ -32,10 +32,24 @@
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3 pb-2 border-bottom border-s2d">
           <div class="d-flex align-items-center gap-2">
             <span class="d-inline-block" style="width:8px;height:8px;border-radius:50%;background:#4f46e5;"></span>
-            <span class="fw-semibold text-heading" style="font-size:0.92rem;">Recharge Overview &amp; Active Plans</span>
+            <span class="fw-semibold text-heading" style="font-size:0.92rem;">Plans &amp; Recharges Overview</span>
           </div>
-          <div class="d-flex align-items-center gap-2"><a href="history.html" class="btn-s2d btn-s2d-secondary"><i data-lucide="history"></i><span>Recharge History</span></a>
-            <a href="/super-admin/recharges/create-plan.html" class="btn-s2d btn-s2d-primary"><i data-lucide="plus"></i><span>Create Recharge Plan</span></a></div>
+          <div class="d-flex align-items-center gap-2"><a href="history.html" class="btn-s2d btn-s2d-secondary"><i data-lucide="history"></i><span>Recharge Ledger</span></a>
+            <a href="/super-admin/recharges/create-plan.html" class="btn-s2d btn-s2d-primary"><i data-lucide="plus"></i><span>Create Plan</span></a></div>
+        </div>
+        <div class="row g-3 mb-3">
+          <div class="col-md-6">
+            <div class="s2d-callout sky mb-0 h-100">
+              <i data-lucide="calendar-check-2"></i>
+              <div><strong>Option A: Validity-Based Plan</strong><br>Fixed validity period with a 5-minute automatic call cut-off.</div>
+            </div>
+          </div>
+          <div class="col-md-6">
+            <div class="s2d-callout emerald mb-0 h-100">
+              <i data-lucide="indian-rupee"></i>
+              <div><strong>Option B: Pay-Per-Minute Plan (₹1 = 1 Min)</strong><br>Example: ₹100 recharge = 100 minutes. Deducted by actual usage until ₹0.</div>
+            </div>
+          </div>
         </div>
         <div class="row g-3 mb-4">
           {% for p in plans %}
