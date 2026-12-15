@@ -78,30 +78,24 @@
     </div>
   </div>
 
-  <!-- Calling Policy & Credits -->
+  <!-- Calling Plans & Credits -->
   <div class="sidebar-group">
     <div class="sidebar-group-label">Calling Plans &amp; Credits</div>
 
-    <div class="nav-item-box {% if '/super-admin/recharges/' in request.path %}open{% endif %}">
-      <button type="button" class="sidebar-parent-btn {% if '/super-admin/recharges/' in request.path %}active-parent{% endif %}" aria-expanded="{% if '/super-admin/recharges/' in request.path %}true{% else %}false{% endif %}">
+    <div class="nav-item-box">
+      <a href="/super-admin/recharges/overview.html" class="sidebar-link {% if '/super-admin/recharges/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="zap"></i></span>
         <span class="sidebar-link-label">Plans &amp; Recharges</span>
-        <i data-lucide="chevron-right" class="sidebar-chevron"></i>
-      </button>
+      </a>
       <div class="sidebar-tooltip">Plans &amp; Recharges</div>
-      <div class="sidebar-submenu">
-        <a href="/super-admin/recharges/overview.html" class="sidebar-sublink {% if request.path == '/super-admin/recharges/overview/' or request.path == '/super-admin/recharges/overview.html' %}active{% endif %}">Plans &amp; Allocations</a>
-        <a href="/super-admin/recharges/create-plan.html" class="sidebar-sublink {% if request.path == '/super-admin/recharges/create-plan.html' %}active{% endif %}">Create / Edit Plan</a>
-        <a href="/super-admin/recharges/history.html" class="sidebar-sublink {% if request.path == '/super-admin/recharges/history.html' %}active{% endif %}">Recharge Ledger</a>
-      </div>
     </div>
 
     <div class="nav-item-box">
       <a href="/super-admin/calling-duration/" class="sidebar-link {% if '/super-admin/calling-duration/' in request.path %}active{% endif %}">
-        <span class="sidebar-link-icon"><i data-lucide="timer"></i></span>
-        <span class="sidebar-link-label">Calling Duration Caps</span>
+        <span class="sidebar-link-icon"><i data-lucide="sliders-horizontal"></i></span>
+        <span class="sidebar-link-label">School Calling Policies</span>
       </a>
-      <div class="sidebar-tooltip">Calling Duration Caps</div>
+      <div class="sidebar-tooltip">School Calling Policies</div>
     </div>
 
     <div class="nav-item-box">

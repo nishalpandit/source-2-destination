@@ -17,7 +17,7 @@ HEADQUARTERS_MODULES = (
     HeadquartersModule('schools', 'School Management', 'schools/list.html', 'school'),
     HeadquartersModule('franchises', 'Franchise Partners', 'franchises/list.html', 'franchise'),
     HeadquartersModule('school-admins', 'School Administrators', 'school-admins/list.html', 'schooladminprofile'),
-    HeadquartersModule('calling-duration', 'Calling Policies and Duration', 'calling-duration/index.html', 'globaldurationrule'),
+    HeadquartersModule('calling-duration', 'School Calling Policies', 'calling-duration/index.html', 'globaldurationrule'),
     HeadquartersModule('calling-schedules', 'Calling Schedules', 'calling-schedules/index.html', 'callingschedulerule'),
     HeadquartersModule('recharges', 'Plans and Recharges', 'recharges/overview.html', 'rechargeplan'),
     HeadquartersModule('devices', 'Device Fleet', 'devices/list.html', 'kioskdevice'),

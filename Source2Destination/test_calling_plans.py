@@ -174,6 +174,9 @@ class CallingPlanTests(TestCase):
 
     def test_super_admin_can_create_a_pay_per_minute_plan(self):
         self.client.force_login(get_user_model().objects.create_superuser('hq-test'))
+        policy_page = self.client.get('/super-admin/calling-duration/')
+        self.assertEqual(policy_page.status_code, 200)
+        self.assertEqual(policy_page.context['policy_school'], self.school)
         self.school.billing_plan_type = 'pay_per_minute'
         self.school.save()
         response = self.client.post('/super-admin/recharges/create-plan.html', {

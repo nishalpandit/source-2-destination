@@ -447,12 +447,17 @@ def school_details(request, school_id=None):
 
 @transaction.atomic
 def calling_duration(request):
-    """Super Admin: View & edit platform-wide calling duration ceilings."""
+    """Super Admin: Configure per-school calling frequency, limits, and billing plan."""
     rule = get_global_duration_rule()
 
     schools = School.objects.order_by('name')
     school_id = request.POST.get('school') if request.method == 'POST' else request.GET.get('school')
-    policy_school = get_object_or_404(schools, pk=school_id) if school_id and school_id.isdecimal() else None
+    if school_id and str(school_id).isdecimal():
+        policy_school = get_object_or_404(schools, pk=school_id)
+    elif not school_id and request.method == 'GET':
+        policy_school = schools.first()
+    else:
+        policy_school = None
     policy_post = request.method == 'POST' and request.POST.get('action') == 'save_school_policy'
     if policy_post and not policy_school:
         raise Http404('Select a school.')

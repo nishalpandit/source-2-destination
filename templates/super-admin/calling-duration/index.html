@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="{% static 'css/animations.css' %}">
   <link rel="stylesheet" href="{% static 'css/responsive.css' %}">
 </head>
-<body data-role="super-admin" data-root="../../" data-route="super-admin/calling-duration/index.html" data-section="Calling Policy" data-page-title="Duration Ceilings & Rules">
+<body data-role="super-admin" data-root="../../" data-route="super-admin/calling-duration/index.html" data-section="Calling Plans & Credits" data-page-title="School Calling Policies">
   <div class="app-shell">
     <aside class="app-sidebar" id="app-sidebar">
       {% include 'includes/sidebar_super_admin.html' %}
@@ -31,32 +31,26 @@
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3 pb-2 border-bottom border-s2d">
           <div class="d-flex align-items-center gap-2">
             <span class="d-inline-block" style="width:8px;height:8px;border-radius:50%;background:#4f46e5;"></span>
-            <span class="fw-semibold text-heading" style="font-size:0.92rem;">Calling Duration Configuration</span>
+            <span class="fw-semibold text-heading" style="font-size:0.92rem;">School Calling &amp; Billing Policy</span>
           </div>
-          
+          <a href="/super-admin/recharges/overview.html" class="btn-s2d btn-s2d-secondary"><i data-lucide="zap"></i><span>Plans &amp; Recharges</span></a>
         </div>
-        <div class="row g-3 mb-4">
-          <div class="col-md-4"><div class="kpi-card"><div class="kpi-label">Global Default Per-Call Limit</div><div class="kpi-value mt-2">{{ rule.default_call_duration }} Mins</div><div class="kpi-meta"><span>Applied when school unspecified</span></div></div></div>
-          <div class="col-md-4"><div class="kpi-card"><div class="kpi-label">Hard Maximum Per-Call Ceiling</div><div class="kpi-value mt-2">{{ rule.hard_max_call_duration }} Mins</div><div class="kpi-meta"><span class="kpi-delta neutral">Enforced on Kiosk</span></div></div></div>
-          <div class="col-md-4"><div class="kpi-card"><div class="kpi-label">Max Daily Cumulative Cap</div><div class="kpi-value mt-2">{{ rule.max_daily_student_cap }} Mins</div><div class="kpi-meta"><span>Across multiple sessions</span></div></div></div>
-        </div>
-        <div class="s2d-card"><div class="s2d-card-body">
-          <form method="POST" action="index.html" data-server-submit>
-            {% csrf_token %}
-            <div class="s2d-form-section">
-              <div class="form-section-meta"><h3>Default &amp; Maximum Ceilings</h3><p>Franchises and School Admins may configure stricter limits, but cannot exceed these ceilings.</p></div>
-              <div class="row g-3">
-                <div class="col-md-4 s2d-field"><label class="s2d-label">Default Per-Call Duration (Mins) <span class="req-star">*</span></label><input type="number" min="3" max="30" name="default_call" class="s2d-input" value="{{ rule.default_call_duration }}" required></div>
-                <div class="col-md-4 s2d-field"><label class="s2d-label">Hard Max Per-Call Duration (Mins) <span class="req-star">*</span></label><input type="number" min="5" max="60" name="max_call" class="s2d-input" value="{{ rule.hard_max_call_duration }}" required></div>
-                <div class="col-md-4 s2d-field"><label class="s2d-label">Max Daily Student Cap (Mins) <span class="req-star">*</span></label><input type="number" min="5" max="90" name="max_daily" class="s2d-input" value="{{ rule.max_daily_student_cap }}" required></div>
-                <div class="col-md-6 s2d-field"><label class="s2d-label">Max Weekly Student Cap (Mins) <span class="req-star">*</span></label><input type="number" min="15" max="300" name="max_weekly" class="s2d-input" value="{{ rule.max_weekly_student_cap }}" required></div>
-                <div class="col-md-6 s2d-field"><label class="s2d-label">Low-Balance Audio Warning Threshold (Seconds)</label><input type="number" min="15" max="180" name="warn_sec" class="s2d-input" value="{{ rule.low_balance_warn_sec }}" required></div>
-              </div>
+
+        <div class="row g-3 mb-3">
+          <div class="col-md-6">
+            <div class="s2d-callout sky mb-0 h-100">
+              <i data-lucide="calendar-clock"></i>
+              <div><strong>Frequency: Daily or Weekly</strong><br>Allow calls every day (5, 10, or 15 mins/day) or 1–2 times per week with a max duration.</div>
             </div>
-            <div class="form-actions-bar"><div class="ms-auto"><button type="submit" class="btn-s2d btn-s2d-primary"><i data-lucide="save"></i><span>Save Duration Rules</span></button></div></div>
-          </form>
-        </div></div>
-    
+          </div>
+          <div class="col-md-6">
+            <div class="s2d-callout emerald mb-0 h-100">
+              <i data-lucide="indian-rupee"></i>
+              <div><strong>Billing: Validity or Pay-Per-Minute</strong><br>Validity plans cut off at 5 mins/call; Pay-Per-Minute deducts ₹1 per minute until ₹0.</div>
+            </div>
+          </div>
+        </div>
+
         {% for message in messages %}<div class="alert alert-success" role="status">{{ message }}</div>{% endfor %}
         {% include "includes/school_calling_policy.html" %}
       </main>
