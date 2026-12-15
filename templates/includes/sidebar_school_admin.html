@@ -21,12 +21,12 @@
     </div>
   </div>
 
-  <!-- Students & Families -->
+  <!-- Campus -->
   <div class="sidebar-group">
-    <div class="sidebar-group-label">Students &amp; Parents</div>
+    <div class="sidebar-group-label">Campus</div>
 
     <div class="nav-item-box">
-      <a href="/school-admin/students/list.html" class="sidebar-link {% if '/school-admin/students/' in request.path %}active{% endif %}">
+      <a href="/school-admin/students/list.html" class="sidebar-link {% if '/school-admin/students/' in request.path or '/school-admin/bulk-upload/' in request.path or '/school-admin/student-status/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="graduation-cap"></i></span>
         <span class="sidebar-link-label">Students</span>
       </a>
@@ -34,27 +34,19 @@
     </div>
 
     <div class="nav-item-box">
-      <a href="/school-admin/bulk-upload/index.html" class="sidebar-link {% if '/school-admin/bulk-upload/' in request.path %}active{% endif %}">
-        <span class="sidebar-link-icon"><i data-lucide="file-spreadsheet"></i></span>
-        <span class="sidebar-link-label">Bulk Upload (Excel)</span>
-      </a>
-      <div class="sidebar-tooltip">Bulk Upload (Excel)</div>
-    </div>
-
-    <div class="nav-item-box">
       <a href="/school-admin/classes/" class="sidebar-link {% if '/school-admin/classes/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="layout-grid"></i></span>
-        <span class="sidebar-link-label">Classes &amp; Sections</span>
+        <span class="sidebar-link-label">Classes</span>
       </a>
-      <div class="sidebar-tooltip">Classes &amp; Sections</div>
+      <div class="sidebar-tooltip">Classes</div>
     </div>
 
     <div class="nav-item-box">
       <a href="/school-admin/guardians/" class="sidebar-link {% if '/school-admin/guardians/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="heart-handshake"></i></span>
-        <span class="sidebar-link-label">Parents &amp; Guardians</span>
+        <span class="sidebar-link-label">Parents</span>
       </a>
-      <div class="sidebar-tooltip">Parents &amp; Guardians</div>
+      <div class="sidebar-tooltip">Parents</div>
     </div>
 
     <div class="nav-item-box">
@@ -64,92 +56,79 @@
       </a>
       <div class="sidebar-tooltip">Calling Codes</div>
     </div>
-
-    <div class="nav-item-box">
-      <a href="/school-admin/student-status/" class="sidebar-link {% if '/school-admin/student-status/' in request.path %}active{% endif %}">
-        <span class="sidebar-link-icon"><i data-lucide="user-check"></i></span>
-        <span class="sidebar-link-label">Active / Pause Status</span>
-      </a>
-      <div class="sidebar-tooltip">Active / Pause Status</div>
-    </div>
   </div>
 
-  <!-- Calling Plans & Rules -->
+  <!-- Calling & Recharges -->
   <div class="sidebar-group">
-    <div class="sidebar-group-label">Calling Plans &amp; Rules</div>
+    <div class="sidebar-group-label">Calling &amp; Recharges</div>
 
     <div class="nav-item-box">
       <a href="/school-admin/recharges/overview.html" class="sidebar-link {% if '/school-admin/recharges/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="zap"></i></span>
-        <span class="sidebar-link-label">Plans &amp; Recharges</span>
+        <span class="sidebar-link-label">Recharges</span>
       </a>
-      <div class="sidebar-tooltip">Plans &amp; Recharges</div>
+      <div class="sidebar-tooltip">Recharges</div>
     </div>
 
     <div class="nav-item-box">
       <a href="/school-admin/calling-duration/" class="sidebar-link {% if '/school-admin/calling-duration/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="sliders-horizontal"></i></span>
-        <span class="sidebar-link-label">Calling Policies</span>
+        <span class="sidebar-link-label">Call Rules</span>
       </a>
-      <div class="sidebar-tooltip">Calling Policies</div>
+      <div class="sidebar-tooltip">Call Rules</div>
     </div>
 
     <div class="nav-item-box">
       <a href="/school-admin/calling-schedules/" class="sidebar-link {% if '/school-admin/calling-schedules/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="calendar-range"></i></span>
-        <span class="sidebar-link-label">Calling Times</span>
+        <span class="sidebar-link-label">Calling Hours</span>
       </a>
-      <div class="sidebar-tooltip">Calling Times</div>
+      <div class="sidebar-tooltip">Calling Hours</div>
     </div>
 
     <div class="nav-item-box">
       <a href="/school-admin/call-history/index.html" class="sidebar-link {% if '/school-admin/call-history/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="phone-call"></i></span>
-        <span class="sidebar-link-label">Call History</span>
+        <span class="sidebar-link-label">Call Logs</span>
       </a>
-      <div class="sidebar-tooltip">Call History</div>
+      <div class="sidebar-tooltip">Call Logs</div>
     </div>
   </div>
 
-  <!-- Devices, Wardens & Reports -->
+  <!-- Operations -->
   <div class="sidebar-group">
-    <div class="sidebar-group-label">Devices &amp; Reports</div>
+    <div class="sidebar-group-label">Operations</div>
 
     <div class="nav-item-box">
       <a href="/school-admin/device-assignments/list.html" class="sidebar-link {% if '/school-admin/device-assignments/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="smartphone"></i></span>
-        <span class="sidebar-link-label">Phones &amp; Assignments</span>
+        <span class="sidebar-link-label">Phones</span>
       </a>
-      <div class="sidebar-tooltip">Phones &amp; Assignments</div>
+      <div class="sidebar-tooltip">Phones</div>
     </div>
 
     <div class="nav-item-box">
       <a href="/school-admin/hostel-wardens/list.html" class="sidebar-link {% if '/school-admin/hostel-wardens/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="user-cog"></i></span>
-        <span class="sidebar-link-label">Hostel Wardens</span>
+        <span class="sidebar-link-label">Wardens</span>
       </a>
-      <div class="sidebar-tooltip">Hostel Wardens</div>
+      <div class="sidebar-tooltip">Wardens</div>
     </div>
 
-    <div class="nav-item-box {% if '/school-admin/student-reports/' in request.path or '/school-admin/class-reports/' in request.path %}open{% endif %}">
-      <button type="button" class="sidebar-parent-btn {% if '/school-admin/student-reports/' in request.path or '/school-admin/class-reports/' in request.path %}active-parent{% endif %}" aria-expanded="{% if '/school-admin/student-reports/' in request.path or '/school-admin/class-reports/' in request.path %}true{% else %}false{% endif %}">
+    <div class="nav-item-box">
+      <a href="/school-admin/student-reports/index.html" class="sidebar-link {% if '/school-admin/student-reports/' in request.path or '/school-admin/class-reports/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="bar-chart-2"></i></span>
         <span class="sidebar-link-label">Reports</span>
-        <i data-lucide="chevron-right" class="sidebar-chevron"></i>
-      </button>
+      </a>
       <div class="sidebar-tooltip">Reports</div>
-      <div class="sidebar-submenu">
-        <a href="/school-admin/student-reports/index.html" class="sidebar-sublink {% if '/school-admin/student-reports/' in request.path %}active{% endif %}">Student Reports</a>
-        <a href="/school-admin/class-reports/index.html" class="sidebar-sublink {% if '/school-admin/class-reports/' in request.path %}active{% endif %}">Class Reports</a>
-      </div>
     </div>
 
     <div class="nav-item-box">
       <a href="/school-admin/settings/index.html" class="sidebar-link {% if '/school-admin/settings/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="settings"></i></span>
-        <span class="sidebar-link-label">School Settings</span>
+        <span class="sidebar-link-label">Settings</span>
       </a>
-      <div class="sidebar-tooltip">School Settings</div>
+      <div class="sidebar-tooltip">Settings</div>
     </div>
   </div>
 </nav>

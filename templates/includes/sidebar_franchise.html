@@ -21,9 +21,9 @@
     </div>
   </div>
 
-  <!-- Schools & Students -->
+  <!-- Network -->
   <div class="sidebar-group">
-    <div class="sidebar-group-label">Schools &amp; Students</div>
+    <div class="sidebar-group-label">Network</div>
 
     <div class="nav-item-box">
       <a href="/franchise/schools/list.html" class="sidebar-link {% if '/franchise/schools/' in request.path %}active{% endif %}">
@@ -34,7 +34,7 @@
     </div>
 
     <div class="nav-item-box">
-      <a href="/franchise/students/list.html" class="sidebar-link {% if '/franchise/students/' in request.path %}active{% endif %}">
+      <a href="/franchise/students/list.html" class="sidebar-link {% if '/franchise/students/' in request.path or '/franchise/bulk-upload/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="users"></i></span>
         <span class="sidebar-link-label">Students</span>
       </a>
@@ -42,56 +42,48 @@
     </div>
 
     <div class="nav-item-box">
-      <a href="/franchise/bulk-upload/index.html" class="sidebar-link {% if '/franchise/bulk-upload/' in request.path %}active{% endif %}">
-        <span class="sidebar-link-icon"><i data-lucide="file-spreadsheet"></i></span>
-        <span class="sidebar-link-label">Bulk Upload (Excel)</span>
-      </a>
-      <div class="sidebar-tooltip">Bulk Upload (Excel)</div>
-    </div>
-
-    <div class="nav-item-box">
       <a href="/franchise/classes/" class="sidebar-link {% if '/franchise/classes/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="book-open"></i></span>
-        <span class="sidebar-link-label">Classes &amp; Sections</span>
+        <span class="sidebar-link-label">Classes</span>
       </a>
-      <div class="sidebar-tooltip">Classes &amp; Sections</div>
+      <div class="sidebar-tooltip">Classes</div>
     </div>
   </div>
 
-  <!-- Calling Plans & Rules -->
+  <!-- Calling & Recharges -->
   <div class="sidebar-group">
-    <div class="sidebar-group-label">Calling Plans &amp; Rules</div>
+    <div class="sidebar-group-label">Calling &amp; Recharges</div>
 
     <div class="nav-item-box">
       <a href="/franchise/recharges/" class="sidebar-link {% if '/franchise/recharges/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="zap"></i></span>
-        <span class="sidebar-link-label">Plans &amp; Recharges</span>
+        <span class="sidebar-link-label">Recharges</span>
       </a>
-      <div class="sidebar-tooltip">Plans &amp; Recharges</div>
+      <div class="sidebar-tooltip">Recharges</div>
     </div>
 
     <div class="nav-item-box">
       <a href="/franchise/calling-duration/" class="sidebar-link {% if '/franchise/calling-duration/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="sliders-horizontal"></i></span>
-        <span class="sidebar-link-label">School Calling Policies</span>
+        <span class="sidebar-link-label">Call Rules</span>
       </a>
-      <div class="sidebar-tooltip">School Calling Policies</div>
+      <div class="sidebar-tooltip">Call Rules</div>
     </div>
 
     <div class="nav-item-box">
       <a href="/franchise/calling-schedules/" class="sidebar-link {% if '/franchise/calling-schedules/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="clock-4"></i></span>
-        <span class="sidebar-link-label">Calling Times</span>
+        <span class="sidebar-link-label">Calling Hours</span>
       </a>
-      <div class="sidebar-tooltip">Calling Times</div>
+      <div class="sidebar-tooltip">Calling Hours</div>
     </div>
 
     <div class="nav-item-box">
       <a href="/franchise/call-history/index.html" class="sidebar-link {% if '/franchise/call-history/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="phone-call"></i></span>
-        <span class="sidebar-link-label">Call History</span>
+        <span class="sidebar-link-label">Call Logs</span>
       </a>
-      <div class="sidebar-tooltip">Call History</div>
+      <div class="sidebar-tooltip">Call Logs</div>
     </div>
   </div>
 
@@ -102,9 +94,9 @@
     <div class="nav-item-box">
       <a href="/franchise/commissions/index.html" class="sidebar-link {% if '/franchise/commissions/' in request.path %}active{% endif %}">
         <span class="sidebar-link-icon"><i data-lucide="coins"></i></span>
-        <span class="sidebar-link-label">Commissions</span>
+        <span class="sidebar-link-label">Earnings</span>
       </a>
-      <div class="sidebar-tooltip">Commissions</div>
+      <div class="sidebar-tooltip">Earnings</div>
     </div>
 
     <div class="nav-item-box">

@@ -1003,6 +1003,7 @@ def guardian_edit(request):
 
 # --- 6. STUDENT UNIQUE CODES & AUTHENTICATION ENGINE ---
 @transaction.atomic
+@transaction.atomic
 def student_codes(request):
     """
     School Admin: Unique Student Calling Codes Management.

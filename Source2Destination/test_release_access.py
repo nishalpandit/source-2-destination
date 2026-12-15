@@ -949,3 +949,28 @@ class AuditRegressionTests(TestCase):
         )
         self.assertEqual(get_res.status_code, 200)
         self.assertEqual(get_res.json()['history'][0]['call_id'], 'CAL-POST-TEST-1')
+
+    def test_student_codes_rotate_updates_only_selected_student(self):
+        import json
+        from .models import Student
+
+        s1 = Student.objects.create(
+            code='STU-ROT-1', calling_code='4101', name='First Student', school=self.school,
+            class_name='Grade 8', guardian_name='Parent One', primary_phone='+919810100101',
+        )
+        s2 = Student.objects.create(
+            code='STU-ROT-2', calling_code='4102', name='Second Student', school=self.school,
+            class_name='Grade 8', guardian_name='Parent Two', primary_phone='+919810100102',
+        )
+        self.client.force_login(self.sa_user)
+        res = self.client.post(
+            '/school-admin/student-codes/',
+            data=json.dumps({'student_id': s1.code, 'action': 'rotate'}),
+            content_type='application/json',
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(res.status_code, 200)
+        s1.refresh_from_db()
+        s2.refresh_from_db()
+        self.assertNotEqual(s1.calling_code, '4101')
+        self.assertEqual(s2.calling_code, '4102')

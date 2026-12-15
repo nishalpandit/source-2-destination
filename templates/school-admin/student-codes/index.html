@@ -221,7 +221,7 @@
         try {
           const csrf = (document.querySelector('[name=csrfmiddlewaretoken]') || {}).value 
             || (document.cookie.match(/csrftoken=([^;]+)/) || [])[1] || '';
-          const res = await fetch('index.html', {
+          const res = await fetch('/school-admin/student-codes/', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
