@@ -102,16 +102,16 @@
             </div>
           </div>
 
-          <!-- 5. Available Minutes -->
+          <!-- 5. Calls Logged -->
           <div class="col-6 col-md-6 col-xl-2">
             <div class="s2d-stat-card s2d-stat-card--amber">
               <div class="stat-card-top">
-                <span class="stat-card-label">Available Minutes</span>
+                <span class="stat-card-label">Calls Logged</span>
                 <span class="stat-icon-well"><i data-lucide="phone-call"></i></span>
               </div>
-              <div class="stat-card-value" style="font-size:1.85rem;">{{ total_minutes|default:"0" }}</div>
+              <div class="stat-card-value" style="font-size:1.85rem;">{{ total_calls|default:"0" }}</div>
               <div class="stat-card-meta">
-                <span>Across all schools</span>
+                <span>{{ calls_today|default:"0" }} today</span>
               </div>
             </div>
           </div>

@@ -73,7 +73,9 @@ def dashboard(request):
     active_students = Student.objects.filter(status='Active').count()
 
     franchises_count = Franchise.objects.filter(status='Active').count()
-    total_minutes = Student.objects.aggregate(total=Sum('remaining_minutes'))['total'] or 0
+    today_date = timezone.localdate()
+    total_calls = CallRecord.objects.count()
+    calls_today = CallRecord.objects.filter(start_time__date=today_date).count()
     active_kiosks = KioskDevice.objects.filter(status='Online').count()
     total_kiosks = KioskDevice.objects.count()
 
@@ -85,23 +87,22 @@ def dashboard(request):
     recent_recharges = StudentRecharge.objects.select_related('student', 'school', 'plan').order_by('-created_at')[:5]
 
     # Dynamic Dashboard Charts
-    sub_plans = ['Enterprise Annual', 'Campus Growth', 'Standard Qtr', 'Suspended']
-    sub_counts = []
-    has_sub_data = False
-    for plan in sub_plans:
-        if plan == 'Suspended':
-            c = School.objects.filter(subscription_status='Suspended').count()
+    plan_counts = {}
+    for s in School.objects.all():
+        if s.subscription_status == 'Suspended':
+            label = 'Suspended'
         else:
-            c = School.objects.filter(subscription_plan__iexact=plan).count()
-        sub_counts.append(c)
-        if c > 0:
-            has_sub_data = True
+            label = (s.subscription_plan or 'Standard').strip()
+        plan_counts[label] = plan_counts.get(label, 0) + 1
+    sub_plans = list(plan_counts.keys())
+    sub_counts = list(plan_counts.values())
+    has_sub_data = any(c > 0 for c in sub_counts)
 
     month_cats = []
     sub_rev_monthly = []
     rech_rev_monthly = []
     has_rev_data = False
-    now = timezone.localdate()
+    now = today_date
     for i in range(11, -1, -1):
         year, offset = divmod(now.year * 12 + now.month - 1 - i, 12)
         month = offset + 1
@@ -135,7 +136,8 @@ def dashboard(request):
         "total_students": total_students,
         "active_students": active_students,
         "franchises_count": franchises_count,
-        "total_minutes": total_minutes,
+        "total_calls": total_calls,
+        "calls_today": calls_today,
         "active_kiosks": active_kiosks,
         "total_kiosks": total_kiosks,
         "total_revenue": total_revenue,

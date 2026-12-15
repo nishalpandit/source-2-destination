@@ -111,10 +111,14 @@
       build: (range, viewType) => {
         const dyn = (window.S2D_SUPERADMIN_CHARTS && window.S2D_SUPERADMIN_CHARTS.revenueTrend) || null;
         const type = viewType || 'bar';
-        const cats = (dyn && Array.isArray(dyn.categories)) ? dyn.categories : [];
-        const sub = (dyn && Array.isArray(dyn.subscriptions)) ? dyn.subscriptions : [];
-        const rech = (dyn && Array.isArray(dyn.recharges)) ? dyn.recharges : [];
-        const hasData = cats.length > 0 && (sub.some(v => v > 0) || rech.some(v => v > 0));
+        const sliceCount = range === '30D' ? 1 : range === '90D' ? 3 : 12;
+        const rawCats = (dyn && Array.isArray(dyn.categories)) ? dyn.categories : [];
+        const rawSub = (dyn && Array.isArray(dyn.subscriptions)) ? dyn.subscriptions : [];
+        const rawRech = (dyn && Array.isArray(dyn.recharges)) ? dyn.recharges : [];
+        const cats = rawCats.slice(-sliceCount);
+        const sub = rawSub.slice(-sliceCount);
+        const rech = rawRech.slice(-sliceCount);
+        const hasData = cats.length > 0 && (rawSub.some(v => v > 0) || rawRech.some(v => v > 0));
 
         if (!hasData) {
           return Object.assign(baseChartOptions(type, 285), {
