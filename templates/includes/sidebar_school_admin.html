@@ -74,9 +74,25 @@
     </div>
   </div>
 
-  <!-- Calling & Recharges -->
+  <!-- Calling Plans & Rules -->
   <div class="sidebar-group">
-    <div class="sidebar-group-label">Calling &amp; Recharges</div>
+    <div class="sidebar-group-label">Calling Plans &amp; Rules</div>
+
+    <div class="nav-item-box">
+      <a href="/school-admin/recharges/overview.html" class="sidebar-link {% if '/school-admin/recharges/' in request.path %}active{% endif %}">
+        <span class="sidebar-link-icon"><i data-lucide="zap"></i></span>
+        <span class="sidebar-link-label">Plans &amp; Recharges</span>
+      </a>
+      <div class="sidebar-tooltip">Plans &amp; Recharges</div>
+    </div>
+
+    <div class="nav-item-box">
+      <a href="/school-admin/calling-duration/" class="sidebar-link {% if '/school-admin/calling-duration/' in request.path %}active{% endif %}">
+        <span class="sidebar-link-icon"><i data-lucide="sliders-horizontal"></i></span>
+        <span class="sidebar-link-label">Calling Policies</span>
+      </a>
+      <div class="sidebar-tooltip">Calling Policies</div>
+    </div>
 
     <div class="nav-item-box">
       <a href="/school-admin/calling-schedules/" class="sidebar-link {% if '/school-admin/calling-schedules/' in request.path %}active{% endif %}">
@@ -84,30 +100,6 @@
         <span class="sidebar-link-label">Calling Times</span>
       </a>
       <div class="sidebar-tooltip">Calling Times</div>
-    </div>
-
-    <div class="nav-item-box">
-      <a href="/school-admin/calling-duration/" class="sidebar-link {% if '/school-admin/calling-duration/' in request.path %}active{% endif %}">
-        <span class="sidebar-link-icon"><i data-lucide="timer"></i></span>
-        <span class="sidebar-link-label">Call Time Limit</span>
-      </a>
-      <div class="sidebar-tooltip">Call Time Limit</div>
-    </div>
-
-    <div class="nav-item-box">
-      <a href="/school-admin/validity/" class="sidebar-link {% if '/school-admin/validity/' in request.path %}active{% endif %}">
-        <span class="sidebar-link-icon"><i data-lucide="calendar-check-2"></i></span>
-        <span class="sidebar-link-label">Student Validity</span>
-      </a>
-      <div class="sidebar-tooltip">Student Validity</div>
-    </div>
-
-    <div class="nav-item-box">
-      <a href="/school-admin/recharges/overview.html" class="sidebar-link {% if '/school-admin/recharges/' in request.path %}active{% endif %}">
-        <span class="sidebar-link-icon"><i data-lucide="zap"></i></span>
-        <span class="sidebar-link-label">Recharges</span>
-      </a>
-      <div class="sidebar-tooltip">Recharges</div>
     </div>
 
     <div class="nav-item-box">

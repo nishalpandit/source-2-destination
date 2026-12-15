@@ -629,7 +629,12 @@ def calling_duration(request):
     schools = School.objects.filter(franchise=franchise).order_by('name') if franchise else School.objects.none()
     global_rule = get_global_duration_rule()
     school_id = request.POST.get('school') if request.method == 'POST' else request.GET.get('school')
-    school = get_object_or_404(schools, pk=school_id) if school_id and school_id.isdecimal() else None
+    if school_id and str(school_id).isdecimal():
+        school = get_object_or_404(schools, pk=school_id)
+    elif not school_id and request.method == 'GET':
+        school = schools.first()
+    else:
+        school = None
     if request.method == 'POST' and not school:
         raise Http404('Select an assigned school.')
     form = SchoolCallingPolicyForm(
@@ -695,31 +700,8 @@ def validity_extend_student(request):
 
 
 def validity_overview(request):
-    """Franchise: Territory student calling validity management."""
-    franchise = get_current_franchise(request)
-    students_qs = Student.objects.filter(school__franchise=franchise).select_related('school').order_by('-id')
-
-    students_data = [
-        {
-            "id": s.code,
-            "name": s.name,
-            "studentCode": s.calling_code,
-            "school": s.school.name,
-            "validityStart": s.validity_start.strftime("%Y-%m-%d") if s.validity_start else "-",
-            "validityExpiry": s.validity_expiry.strftime("%Y-%m-%d") if s.validity_expiry else "-",
-            "remainingMinutes": s.remaining_minutes,
-            "validityStatus": ValidityService.evaluate(s)["status"],
-            "status": s.status,
-        }
-        for s in students_qs
-    ]
-
-    context = {
-        "franchise": franchise,
-        "students": students_qs,
-        "students_json": json.dumps(students_data),
-    }
-    return render(request, 'franchise/validity/index.html', context)
+    """Redirect legacy franchise student validity page to Plans & Recharges."""
+    return redirect('/franchise/recharges/')
 
 
 def recharges_overview(request):

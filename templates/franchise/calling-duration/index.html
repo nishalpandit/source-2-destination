@@ -31,11 +31,24 @@
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3 pb-2 border-bottom border-s2d">
           <div class="d-flex align-items-center gap-2">
             <span class="d-inline-block" style="width:8px;height:8px;border-radius:50%;background:#0d9488;"></span>
-            <span class="fw-semibold text-heading" style="font-size:0.92rem;">Franchise Calling Duration Limits</span>
+            <span class="fw-semibold text-heading" style="font-size:0.92rem;">School Calling &amp; Billing Policy</span>
           </div>
-          
+          <a href="/franchise/recharges/" class="btn-s2d btn-s2d-secondary"><i data-lucide="zap"></i><span>Plans &amp; Recharges</span></a>
         </div>
-        <div class="s2d-callout indigo mb-4"><i data-lucide="shield-check"></i><div><strong>Inherited Super Admin Ceiling:</strong> Maximum Per-Call Duration cannot exceed <strong>{{ global_rule.hard_max_call_duration }} minutes</strong>; Daily Cumulative Cap cannot exceed <strong>{{ global_rule.max_daily_student_cap }} minutes</strong>.</div></div>
+        <div class="row g-3 mb-3">
+          <div class="col-md-6">
+            <div class="s2d-callout sky mb-0 h-100">
+              <i data-lucide="calendar-clock"></i>
+              <div><strong>Frequency: Daily or Weekly</strong><br>Allow calls every day (5, 10, or 15 mins/day) or 1–2 times per week with a max duration.</div>
+            </div>
+          </div>
+          <div class="col-md-6">
+            <div class="s2d-callout emerald mb-0 h-100">
+              <i data-lucide="indian-rupee"></i>
+              <div><strong>Billing: Validity or Pay-Per-Minute</strong><br>Validity plans cut off at 5 mins/call; Pay-Per-Minute deducts ₹1 per minute until ₹0.</div>
+            </div>
+          </div>
+        </div>
         {% for message in messages %}<div class="alert alert-success" role="status">{{ message }}</div>{% endfor %}
         {% include "includes/school_calling_policy.html" %}
       </main>

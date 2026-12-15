@@ -30,9 +30,9 @@
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3 pb-2 border-bottom border-s2d">
           <div class="d-flex align-items-center gap-2">
             <span class="d-inline-block" style="width:8px;height:8px;border-radius:50%;background:#0284c7;"></span>
-            <span class="fw-semibold text-heading" style="font-size:0.92rem;">Call Time Limits</span>
-            <span class="text-secondary-s2d d-none d-md-inline" style="font-size:0.78rem;">· Inherited &amp; Custom Rules</span>
+            <span class="fw-semibold text-heading" style="font-size:0.92rem;">Calling &amp; Billing Policies</span>
           </div>
+          <a href="/school-admin/recharges/overview.html" class="btn-s2d btn-s2d-secondary"><i data-lucide="zap"></i><span>Plans &amp; Recharges</span></a>
         </div>
         {% for message in messages %}
           <div class="alert {% if message.tags == 'error' %}alert-danger{% else %}alert-success{% endif %}" role="status">{{ message }}</div>
@@ -44,7 +44,7 @@
           </div>
         {% endif %}
         <div class="row g-3 mb-4">
-          <div class="col-md-4"><div class="kpi-card h-100">
+          <div class="col-md-6"><div class="kpi-card h-100">
             <div class="kpi-top"><span class="kpi-label">Calling Frequency Policy</span><span class="kpi-icon"><i data-lucide="calendar-clock"></i></span></div>
             <div class="kpi-value" style="font-size:1.25rem;">
               {% if school.calling_frequency_type == 'weekly' %}
@@ -55,17 +55,12 @@
             </div>
             <div class="kpi-meta">{% if school.calling_frequency_type == 'weekly' %}Max {{ school.weekly_max_call_duration }}m per call{% else %}Daily automatic cut-off at limit{% endif %}</div>
           </div></div>
-          <div class="col-md-4"><div class="kpi-card h-100">
+          <div class="col-md-6"><div class="kpi-card h-100">
             <div class="kpi-top"><span class="kpi-label">Active Calling &amp; Recharge Plan</span><span class="kpi-icon"><i data-lucide="wallet"></i></span></div>
             <div class="kpi-value" style="font-size:1.25rem;">
-              {% if school.billing_plan_type == 'pay_per_minute' %}Pay-Per-Minute{% else %}Validity-Based{% endif %}
+              {% if school.billing_plan_type == 'pay_per_minute' %}Pay-Per-Minute (₹1 = 1 Min){% else %}Validity-Based{% endif %}
             </div>
-            <div class="kpi-meta">{% if school.billing_plan_type == 'pay_per_minute' %}₹{{ school.rate_per_minute }}/min · Stops at ₹0 balance{% else %}{{ school.auto_cutoff_minutes }}-min auto cut-off · {{ school.default_validity_days }}d validity{% endif %}</div>
-          </div></div>
-          <div class="col-md-4"><div class="kpi-card h-100">
-            <div class="kpi-top"><span class="kpi-label">Post-Call Session Policy</span><span class="kpi-icon"><i data-lucide="log-out"></i></span></div>
-            <div class="kpi-value" style="font-size:1.25rem;">Auto Logout</div>
-            <div class="kpi-meta">Student session expires after every call</div>
+            <div class="kpi-meta">{% if school.billing_plan_type == 'pay_per_minute' %}₹{{ school.rate_per_minute }}/min · Deducted by usage until ₹0{% else %}{{ school.auto_cutoff_minutes }}-min auto cut-off · {{ school.default_validity_days }}d validity{% endif %}</div>
           </div></div>
         </div>
 

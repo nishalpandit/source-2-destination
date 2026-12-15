@@ -1410,29 +1410,7 @@ def validity_overview(request):
             return result
         return redirect('/school-admin/validity/index.html')
 
-    students_qs = Student.objects.filter(school=school).order_by('-id')
-
-    students_data = [
-        {
-            "id": s.code,
-            "name": s.name,
-            "studentCode": s.calling_code,
-            "school": school.name,
-            "validityStart": s.validity_start.strftime("%Y-%m-%d") if s.validity_start else "-",
-            "validityExpiry": s.validity_expiry.strftime("%Y-%m-%d") if s.validity_expiry else "-",
-            "remainingMinutes": s.remaining_minutes,
-            "validityStatus": ValidityService.evaluate(s)["status"],
-            "status": s.status,
-        }
-        for s in students_qs
-    ]
-
-    context = {
-        "school": school,
-        "students": students_qs,
-        "students_json": json.dumps(students_data),
-    }
-    return render(request, 'school-admin/validity/index.html', context)
+    return redirect('/school-admin/recharges/overview.html')
 
 
 # --- 11. RECHARGES MANAGEMENT & FINANCIAL LEDGER ---
