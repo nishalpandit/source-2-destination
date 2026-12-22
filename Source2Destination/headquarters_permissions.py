@@ -21,7 +21,6 @@ HEADQUARTERS_MODULES = (
     HeadquartersModule('calling-schedules', 'Calling Schedules', 'calling-schedules/index.html', 'callingschedulerule'),
     HeadquartersModule('recharges', 'Plans and Recharges', 'recharges/overview.html', 'rechargeplan'),
     HeadquartersModule('devices', 'Device Fleet', 'devices/list.html', 'kioskdevice'),
-    HeadquartersModule('subscriptions', 'Subscriptions', 'subscriptions/overview.html', 'campussubscription'),
     HeadquartersModule('payments', 'Payments and Ledger', 'payments/overview.html', 'financialtransaction', False),
     HeadquartersModule('call-history', 'Call History', 'call-history/index.html', 'callrecord', False),
     HeadquartersModule('reports', 'School Reports', 'reports/index.html', 'student', False),

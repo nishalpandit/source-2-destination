@@ -62,9 +62,14 @@
                       <option value="IB / International">IB / Cambridge International</option>
                     </select>
                   </div>
-                  <div class="col-md-8 s2d-field">
+                  <div class="col-md-4 s2d-field">
                     <label class="s2d-label" for="website">Institutional Website</label>
                     <input type="url" id="website" name="website" class="s2d-input" placeholder="https://www.institution.edu.in">
+                  </div>
+                  <div class="col-md-4 s2d-field">
+                    <label class="s2d-label" for="max_student_capacity">Max Student Capacity <span class="req-star">*</span></label>
+                    <input type="number" id="max_student_capacity" name="max_student_capacity" class="s2d-input" min="1" max="50000" value="550" required>
+                    <span class="field-hint">Editable by Super Admin only.</span>
                   </div>
                   <div class="col-md-4 s2d-field">
                     <label class="s2d-label" for="city">City <span class="req-star">*</span></label>

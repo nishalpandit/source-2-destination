@@ -52,11 +52,11 @@
     ],
 
     schools: [
-      { id: 'SCH-1001', code: 'DOON-01', name: 'Doon Valley Residential Academy', city: 'Dehradun, Uttarakhand', franchiseId: 'FRN-101', franchise: 'North India EduNet Partners', adminName: 'Dr. Ramesh Chandra Sharma', adminEmail: 'principal@doonvalley.edu.in', phone: '+91 98101 23456', students: 684, activeStudents: 658, devices: 28, callingMinutes: 42850, subscriptionPlan: 'Enterprise Boarding Annual', subscriptionStatus: 'Active', renewalDate: '2027-08-15', status: 'Active', createdDate: '2025-06-12' },
-      { id: 'SCH-1002', code: 'MAYO-02', name: 'Mayo International Boarding School', city: 'Ajmer, Rajasthan', franchiseId: 'FRN-103', franchise: 'Central Heartland Edutech', adminName: 'Col. Devendra Rathore', adminEmail: 'admin@mayointernational.edu.in', phone: '+91 98290 34567', students: 512, activeStudents: 494, devices: 22, callingMinutes: 31420, subscriptionPlan: 'Campus Growth Annual', subscriptionStatus: 'Active', renewalDate: '2027-05-30', status: 'Active', createdDate: '2025-08-03' },
-      { id: 'SCH-1003', code: 'SCN-03', name: 'Scindia Residential Campus', city: 'Gwalior, Madhya Pradesh', franchiseId: 'FRN-103', franchise: 'Central Heartland Edutech', adminName: 'Dr. Aniruddh Madhavrao', adminEmail: 'rector@scindiacampus.edu.in', phone: '+91 98260 56789', students: 430, activeStudents: 405, devices: 18, callingMinutes: 25900, subscriptionPlan: 'Campus Growth Annual', subscriptionStatus: 'Expiring', renewalDate: '2026-11-24', status: 'Active', createdDate: '2025-11-24' },
-      { id: 'SCH-1004', code: 'BCP-04', name: 'Bishop Cotton Boys School & Hostel', city: 'Shimla, Himachal Pradesh', franchiseId: 'FRN-101', franchise: 'North India EduNet Partners', adminName: 'Rev. Joydeep Mukherjee', adminEmail: 'headmaster@bishopcottonshimla.edu.in', phone: '+91 98160 67890', students: 790, activeStudents: 771, devices: 34, callingMinutes: 51200, subscriptionPlan: 'Enterprise Boarding Annual', subscriptionStatus: 'Active', renewalDate: '2027-09-01', status: 'Active', createdDate: '2025-09-01' },
-      { id: 'SCH-1005', code: 'SYH-05', name: 'Sahyadri International Residential School', city: 'Pune, Maharashtra', franchiseId: 'FRN-102', franchise: 'Western Scholastic Network', adminName: 'Dr. Sanjay Kulkarni', adminEmail: 's.kulkarni@sahyadriresidential.edu.in', phone: '+91 98230 78901', students: 345, activeStudents: 318, devices: 14, callingMinutes: 18740, subscriptionPlan: 'Standard Hostel Quarterly', subscriptionStatus: 'Active', renewalDate: '2027-01-15', status: 'Active', createdDate: '2026-01-15' }
+      { id: 'SCH-1001', code: 'DOON-01', name: 'Doon Valley Residential Academy', city: 'Dehradun, Uttarakhand', franchiseId: 'FRN-101', franchise: 'North India EduNet Partners', adminName: 'Dr. Ramesh Chandra Sharma', adminEmail: 'principal@doonvalley.edu.in', phone: '+91 98101 23456', students: 684, activeStudents: 658, devices: 28, callingMinutes: 42850, status: 'Active', createdDate: '2025-06-12' },
+      { id: 'SCH-1002', code: 'MAYO-02', name: 'Mayo International Boarding School', city: 'Ajmer, Rajasthan', franchiseId: 'FRN-103', franchise: 'Central Heartland Edutech', adminName: 'Col. Devendra Rathore', adminEmail: 'admin@mayointernational.edu.in', phone: '+91 98290 34567', students: 512, activeStudents: 494, devices: 22, callingMinutes: 31420, status: 'Active', createdDate: '2025-08-03' },
+      { id: 'SCH-1003', code: 'SCN-03', name: 'Scindia Residential Campus', city: 'Gwalior, Madhya Pradesh', franchiseId: 'FRN-103', franchise: 'Central Heartland Edutech', adminName: 'Dr. Aniruddh Madhavrao', adminEmail: 'rector@scindiacampus.edu.in', phone: '+91 98260 56789', students: 430, activeStudents: 405, devices: 18, callingMinutes: 25900, status: 'Active', createdDate: '2025-11-24' },
+      { id: 'SCH-1004', code: 'BCP-04', name: 'Bishop Cotton Boys School & Hostel', city: 'Shimla, Himachal Pradesh', franchiseId: 'FRN-101', franchise: 'North India EduNet Partners', adminName: 'Rev. Joydeep Mukherjee', adminEmail: 'headmaster@bishopcottonshimla.edu.in', phone: '+91 98160 67890', students: 790, activeStudents: 771, devices: 34, callingMinutes: 51200, status: 'Active', createdDate: '2025-09-01' },
+      { id: 'SCH-1005', code: 'SYH-05', name: 'Sahyadri International Residential School', city: 'Pune, Maharashtra', franchiseId: 'FRN-102', franchise: 'Western Scholastic Network', adminName: 'Dr. Sanjay Kulkarni', adminEmail: 's.kulkarni@sahyadriresidential.edu.in', phone: '+91 98230 78901', students: 345, activeStudents: 318, devices: 14, callingMinutes: 18740, status: 'Active', createdDate: '2026-01-15' }
     ],
 
     schoolAdmins: [
@@ -126,19 +126,9 @@
 
     recharges: [],
 
-    subscriptions: [
-      { id: 'SUB-9001', schoolId: 'SCH-1001', school: 'Doon Valley Residential Academy', franchise: 'North India EduNet Partners', planName: 'Enterprise Boarding Annual', billingCycle: 'Annual', studentSeats: 750, deviceSeats: 35, amount: 150000.00, startDate: '2026-08-15', expiryDate: '2027-08-15', autoRenew: 'Enabled', status: 'Active' },
-      { id: 'SUB-9002', schoolId: 'SCH-1002', school: 'Mayo International Boarding School', franchise: 'Central Heartland Edutech', planName: 'Campus Growth Annual', billingCycle: 'Annual', studentSeats: 550, deviceSeats: 25, amount: 95000.00, startDate: '2026-05-30', expiryDate: '2027-05-30', autoRenew: 'Enabled', status: 'Active' },
-      { id: 'SUB-9003', schoolId: 'SCH-1003', school: 'Scindia Residential Campus', franchise: 'Central Heartland Edutech', planName: 'Campus Growth Annual', billingCycle: 'Annual', studentSeats: 450, deviceSeats: 20, amount: 95000.00, startDate: '2025-11-24', expiryDate: '2026-11-24', autoRenew: 'Manual Invoice', status: 'Expiring' },
-      { id: 'SUB-9004', schoolId: 'SCH-1004', school: 'Bishop Cotton Boys School & Hostel', franchise: 'North India EduNet Partners', planName: 'Enterprise Boarding Annual', billingCycle: 'Annual', studentSeats: 850, deviceSeats: 40, amount: 150000.00, startDate: '2026-09-01', expiryDate: '2027-09-01', autoRenew: 'Enabled', status: 'Active' },
-      { id: 'SUB-9005', schoolId: 'SCH-1005', school: 'Sahyadri International Residential School', franchise: 'Western Scholastic Network', planName: 'Standard Hostel Quarterly', billingCycle: 'Quarterly', studentSeats: 350, deviceSeats: 15, amount: 35000.00, startDate: '2026-01-15', expiryDate: '2027-01-15', autoRenew: 'Enabled', status: 'Active' }
-    ],
-
     transactions: [
       { id: 'TXN-30001', date: '2026-11-10 08:30', entity: 'Doon Valley Residential Academy', franchise: 'North India EduNet Partners', category: 'Student Recharge', reference: 'PAY-RZP-994821A', method: 'UPI / PhonePe', amount: 499.00, status: 'Successful' },
-      { id: 'TXN-30002', date: '2026-11-09 19:05', entity: 'Bishop Cotton Boys School', franchise: 'North India EduNet Partners', category: 'Annual Subscription', reference: 'NEFT-2026-8840', method: 'Institutional NEFT', amount: 150000.00, status: 'Successful' },
       { id: 'TXN-30003', date: '2026-11-09 15:40', entity: 'Doon Valley Residential Academy', franchise: 'North India EduNet Partners', category: 'Bulk Credit Allocation', reference: 'IMPS-773019B', method: 'IMPS Bank Transfer', amount: 25000.00, status: 'Pending' },
-      { id: 'TXN-30004', date: '2026-11-09 11:20', entity: 'Scindia Residential Campus', franchise: 'Central Heartland Edutech', category: 'Subscription Renewal', reference: 'CHQ-2026-8832', method: 'Institutional Cheque', amount: 95000.00, status: 'Pending' },
       { id: 'TXN-30005', date: '2026-11-08 17:20', entity: 'Doon Valley Residential Academy', franchise: 'North India EduNet Partners', category: 'Student Recharge', reference: 'PAY-RZP-994702F', method: 'RuPay Debit Card', amount: 99.00, status: 'Failed' },
       { id: 'TXN-30006', date: '2026-11-07 14:15', entity: 'Mayo International Boarding', franchise: 'Central Heartland Edutech', category: 'Duplicate Top-Up Reversal', reference: 'RFD-2026-0412', method: 'UPI Reversal', amount: 499.00, status: 'Refunded' }
     ],
@@ -146,7 +136,7 @@
     commissions: [
       { id: 'COM-5001', period: 'Nov 2026 (MTD)', school: 'Doon Valley Residential Academy', sourceType: 'Recharges & Credits', grossAmount: 48200.00, rate: '18%', commissionEarned: 8676.00, payoutDate: '2026-12-05', status: 'Pending' },
       { id: 'COM-5002', period: 'Nov 2026 (MTD)', school: 'Bishop Cotton Boys School', sourceType: 'Recharges & Credits', grossAmount: 31900.00, rate: '18%', commissionEarned: 5742.00, payoutDate: '2026-12-05', status: 'Pending' },
-      { id: 'COM-5003', period: 'Oct 2026', school: 'Doon Valley Residential Academy', sourceType: 'Subscription + Recharges', grossAmount: 142000.00, rate: '18%', commissionEarned: 25560.00, payoutDate: '2026-11-05', status: 'Successful' },
+      { id: 'COM-5003', period: 'Oct 2026', school: 'Doon Valley Residential Academy', sourceType: 'Recharges & Credits', grossAmount: 142000.00, rate: '18%', commissionEarned: 25560.00, payoutDate: '2026-11-05', status: 'Successful' },
       { id: 'COM-5004', period: 'Oct 2026', school: 'Bishop Cotton Boys School', sourceType: 'Recharges & Credits', grossAmount: 64500.00, rate: '18%', commissionEarned: 11610.00, payoutDate: '2026-11-05', status: 'Successful' },
       { id: 'COM-5005', period: 'Oct 2026', school: 'Mayo International Boarding School', sourceType: 'Recharges & Credits', grossAmount: 41200.00, rate: '18%', commissionEarned: 7416.00, payoutDate: '2026-11-05', status: 'Successful' },
       { id: 'COM-5006', period: 'Sep 2026', school: 'Doon Valley Residential Academy', sourceType: 'Annual Onboarding Bonus + Credits', grossAmount: 198000.00, rate: '18%', commissionEarned: 35640.00, payoutDate: '2026-10-05', status: 'Successful' }
@@ -179,7 +169,7 @@
 
     roles: [
       { id: 'ROL-01', name: 'Super Administrator', scope: 'Global Platform', usersCount: 3, description: 'Full governance across franchises, schools, billing, Android Enterprise policy, and IAM.', systemLocked: true, status: 'Active' },
-      { id: 'ROL-02', name: 'Platform Finance Controller', scope: 'National Finance', usersCount: 4, description: 'Manages subscriptions, gateway settlements, refunds, recharge plans, and franchise payouts in INR.', systemLocked: false, status: 'Active' },
+      { id: 'ROL-02', name: 'Platform Finance Controller', scope: 'National Finance', usersCount: 4, description: 'Manages gateway settlements, refunds, recharge plans, and franchise payouts in INR.', systemLocked: false, status: 'Active' },
       { id: 'ROL-03', name: 'Franchise Partner Director', scope: 'Assigned Territory', usersCount: 14, description: 'Manages assigned schools, bulk student onboarding, credit allocations, and commission ledgers.', systemLocked: true, status: 'Active' },
       { id: 'ROL-04', name: 'School Principal / Primary Admin', scope: 'Single Campus', usersCount: 52, description: 'Full campus control over students, guardians, schedules, wardens, recharges, and booth devices.', systemLocked: true, status: 'Active' },
       { id: 'ROL-05', name: 'Hostel Chief Warden', scope: 'Hostel Wing', usersCount: 118, description: 'Supervises calling schedules, device booths, emergency call overrides, and call logs.', systemLocked: false, status: 'Active' },
@@ -194,7 +184,6 @@
     ],
 
     notifications: [
-      { id: 'NTF-01', title: 'Subscription Renewal Due in 14 Days', desc: 'Scindia Residential Campus (SCH-1003) expires on Nov 24, 2026.', time: '18 mins ago', category: 'Billing', unread: true },
       { id: 'NTF-02', title: '3 Student Validities Expiring Soon', desc: 'Vihaan Patel, Ishaan Sharma, Tanvi Deshmukh accounts expiring within 14 days.', time: '1 hour ago', category: 'Validity', unread: true },
       { id: 'NTF-03', title: 'Device Heartbeat Delayed', desc: 'DEV-7704 (Junior Wing Kiosk) has been offline for 3 hours.', time: '3 hours ago', category: 'Device', unread: false },
       { id: 'NTF-04', title: 'Monthly Commission Batch Ready', desc: 'November MTD ledger reconciled for active franchises.', time: 'Yesterday', category: 'Finance', unread: false }

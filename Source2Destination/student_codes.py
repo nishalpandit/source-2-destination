@@ -12,6 +12,10 @@ class CallingCodeUnavailable(ValueError):
     pass
 
 
+class SchoolCapacityReached(ValueError):
+    pass
+
+
 def _write_with_available_code(write):
     occupied = set(Student.objects.filter(
         calling_code__gte='1000', calling_code__lte='9999',
@@ -31,6 +35,12 @@ def _write_with_available_code(write):
 
 
 def create_student_with_code(**fields):
+    school = fields.get('school')
+    if school is not None and school.max_student_capacity is not None:
+        if Student.objects.filter(school=school).count() >= school.max_student_capacity:
+            raise SchoolCapacityReached(
+                f'Maximum student capacity ({school.max_student_capacity}) reached for {school.name}.'
+            )
     return _write_with_available_code(lambda code: Student.objects.create(calling_code=code, **fields))
 
 

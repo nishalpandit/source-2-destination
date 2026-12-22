@@ -60,7 +60,11 @@
                 <span class="cell-sub" style="font-size:0.75rem;color:var(--s2d-muted);"><i data-lucide="lock" style="width:11px;height:11px;display:inline;"></i> Only Super Admin can modify</span>
               </div>
               <div class="col-md-6 s2d-field"><label class="s2d-label">Secondary Contact / Chief Warden</label><input type="text" name="secondary_contact_name" class="s2d-input" value="{{ school.secondary_contact_name }}"></div>
-              <div class="col-md-3 s2d-field"><label class="s2d-label">Student Seats</label><input type="number" name="student_seats" class="s2d-input" value="{{ school.student_seats|default:400 }}"></div>
+              <div class="col-md-3 s2d-field">
+                <label class="s2d-label">Max Student Capacity (Locked)</label>
+                <input type="text" class="s2d-input" value="{{ school.max_student_capacity }}" readonly style="background:var(--s2d-surface-subtle); cursor:not-allowed;">
+                <span class="cell-sub" style="font-size:0.75rem;color:var(--s2d-muted);"><i data-lucide="lock" style="width:11px;height:11px;display:inline;"></i> Only Super Admin can modify</span>
+              </div>
               <div class="col-md-3 s2d-field"><label class="s2d-label">Daily Call Cap (Minutes)</label><input type="number" name="daily_duration_cap" class="s2d-input" min="5" max="60" value="{{ school.daily_duration_cap }}"></div>
               <div class="col-md-6 s2d-field"><label class="s2d-label">Android Kiosk Group Tag</label><input type="text" name="kiosk_group_tag" class="s2d-input mono-code" value="{{ school.kiosk_group_tag|default:'AE-HOSTEL-BOOTH' }}"></div>
               <div class="col-md-6 s2d-field d-flex align-items-center pt-3">

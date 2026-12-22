@@ -45,8 +45,6 @@
         callingSchedules: '/api/v1/super-admin/calling-config/schedules/',
         callHistory: '/api/v1/super-admin/calls/history/',
         schoolReports: '/api/v1/super-admin/reports/schools/',
-        subscriptions: '/api/v1/super-admin/subscriptions/',
-        subscriptionPlans: '/api/v1/super-admin/subscriptions/plans/',
         payments: '/api/v1/super-admin/payments/transactions/',
         devices: '/api/v1/super-admin/devices/',
         roles: '/api/v1/super-admin/iam/roles/',

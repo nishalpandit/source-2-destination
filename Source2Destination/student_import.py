@@ -17,7 +17,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 
 from .access import scoped_record
 from .models import AcademicClass, ClassSection, Guardian, Student, StudentImportDraft
-from .student_codes import create_student_with_code
+from .student_codes import SchoolCapacityReached, create_student_with_code
 
 MAX_FILE = 2 * 1024 * 1024
 MAX_EXPANDED = 20 * 1024 * 1024
@@ -219,10 +219,14 @@ def commit_draft(draft, schools):
             draft.errors.append({'row': row['row'], 'reason': reason})
             continue
         values = {field: value for field, value in row.items() if field not in ('row', 'school_id')}
-        student = create_student_with_code(
-            code=f'STU-{uuid.uuid4().hex[:12].upper()}', school=school,
-            daily_limit_min=school.daily_duration_cap, remaining_minutes=0, **values,
-        )
+        try:
+            student = create_student_with_code(
+                code=f'STU-{uuid.uuid4().hex[:12].upper()}', school=school,
+                daily_limit_min=school.daily_duration_cap, remaining_minutes=0, **values,
+            )
+        except SchoolCapacityReached as exc:
+            draft.errors.append({'row': row['row'], 'reason': str(exc)})
+            continue
         Guardian.objects.create(
             school=school, student=student, code=f'GRD-{student.code}', name=student.guardian_name,
             relation=student.guardian_relation, status='Active',

@@ -113,12 +113,12 @@
         const type = viewType || 'bar';
         const sliceCount = range === '30D' ? 1 : range === '90D' ? 3 : 12;
         const rawCats = (dyn && Array.isArray(dyn.categories)) ? dyn.categories : [];
-        const rawSub = (dyn && Array.isArray(dyn.subscriptions)) ? dyn.subscriptions : [];
+        const rawOther = (dyn && Array.isArray(dyn.otherPayments)) ? dyn.otherPayments : [];
         const rawRech = (dyn && Array.isArray(dyn.recharges)) ? dyn.recharges : [];
         const cats = rawCats.slice(-sliceCount);
-        const sub = rawSub.slice(-sliceCount);
+        const sub = rawOther.slice(-sliceCount);
         const rech = rawRech.slice(-sliceCount);
-        const hasData = cats.length > 0 && (rawSub.some(v => v > 0) || rawRech.some(v => v > 0));
+        const hasData = cats.length > 0 && (rawOther.some(v => v > 0) || rawRech.some(v => v > 0));
 
         if (!hasData) {
           return Object.assign(baseChartOptions(type, 285), {
@@ -218,9 +218,9 @@
       }
     },
 
-    'sa-subscription-bar': {
+    'sa-school-status-bar': {
       build: () => {
-        const dyn = (window.S2D_SUPERADMIN_CHARTS && window.S2D_SUPERADMIN_CHARTS.subscriptions) || null;
+        const dyn = (window.S2D_SUPERADMIN_CHARTS && window.S2D_SUPERADMIN_CHARTS.schoolStatus) || null;
         const cats = (dyn && Array.isArray(dyn.categories)) ? dyn.categories : [];
         const data = (dyn && Array.isArray(dyn.data)) ? dyn.data : [];
         const hasData = data.some(v => v > 0);
@@ -228,7 +228,7 @@
           return Object.assign(baseChartOptions('bar', 285), { series: [{ name: '', data: [] }], xaxis: { categories: [] } });
         }
         return Object.assign(baseChartOptions('bar', 285), {
-          colors: [PALETTE.indigo, PALETTE.teal, PALETTE.amber, PALETTE.rose],
+          colors: [PALETTE.emerald, PALETTE.rose],
           plotOptions: {
             bar: {
               borderRadius: 6,
@@ -237,41 +237,7 @@
             }
           },
           series: [{
-            name: 'Campuses Enrolled',
-            data: data
-          }],
-          xaxis: {
-            categories: cats,
-            axisBorder: { show: false },
-            axisTicks: { show: false },
-            labels: { style: { colors: '#64748B', fontSize: '11px', fontWeight: 500 } }
-          },
-          legend: { show: false },
-          tooltip: { y: { formatter: (v) => v + ' Schools' } }
-        });
-      }
-    },
-
-    'sa-subscription-donut': {
-      build: () => {
-        const dyn = (window.S2D_SUPERADMIN_CHARTS && window.S2D_SUPERADMIN_CHARTS.subscriptions) || null;
-        const cats = (dyn && Array.isArray(dyn.categories)) ? dyn.categories : [];
-        const data = (dyn && Array.isArray(dyn.data)) ? dyn.data : [];
-        const hasData = data.some(v => v > 0);
-        if (!hasData) {
-          return Object.assign(baseChartOptions('bar', 285), { series: [{ name: '', data: [] }], xaxis: { categories: [] } });
-        }
-        return Object.assign(baseChartOptions('bar', 285), {
-          colors: [PALETTE.indigo, PALETTE.teal, PALETTE.amber, PALETTE.rose],
-          plotOptions: {
-            bar: {
-              borderRadius: 6,
-              columnWidth: '48%',
-              distributed: true
-            }
-          },
-          series: [{
-            name: 'Campuses Enrolled',
+            name: 'Schools',
             data: data
           }],
           xaxis: {

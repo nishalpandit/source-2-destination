@@ -46,8 +46,9 @@
             <div class="s2d-card"><div class="s2d-card-body"><div class="kv-grid">
               <div><div class="kv-item-label">School ID</div><div class="kv-item-value mono-code" data-bind-field="id">{{ school.code }}</div></div>
               <div><div class="kv-item-label">Active / Total Students</div><div class="kv-item-value">{{ school.active_students }} / {{ school.enrolled_students }}</div></div>
+              <div><div class="kv-item-label">Max Student Capacity</div><div class="kv-item-value">{{ school.max_student_capacity }}</div></div>
               <div><div class="kv-item-label">Daily Call Cap</div><div class="kv-item-value mono-code">{{ school.daily_duration_cap }} mins/day</div></div>
-              <div><div class="kv-item-label">Subscription Status</div><div class="kv-item-value"><span class="s2d-badge {% if school.subscription_status == 'Active' %}s2d-badge-success{% else %}s2d-badge-warning{% endif %}">{{ school.subscription_status }}</span></div></div>
+              <div><div class="kv-item-label">Account Status</div><div class="kv-item-value"><span class="s2d-badge {% if school.status == 'Active' %}s2d-badge-success{% else %}s2d-badge-danger{% endif %}">{{ school.status }}</span></div></div>
             </div></div></div>
           </div>
           <div class="s2d-tab-panel" id="fr-tab-students"><div data-s2d-table="fr-students-table"></div></div>
