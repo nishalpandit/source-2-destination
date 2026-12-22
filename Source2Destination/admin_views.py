@@ -8,6 +8,7 @@ import csv
 import json
 import uuid
 from calendar import monthrange
+from decimal import Decimal
 from django import forms
 from django.contrib import messages
 from datetime import timedelta
@@ -25,7 +26,7 @@ from .models import (
     School, Franchise, Student, GlobalDurationRule, CampusDurationRule,
     CallingScheduleRule, GlobalValidityRule, RechargePlan, StudentRecharge,
     ValidityExtensionLog, KioskDevice, DeviceAssignment, HostelWarden, CallRecord,
-    SchoolAdminProfile, CampusSubscription, FinancialTransaction, SystemAuditLog,
+    SchoolAdminProfile, FinancialTransaction, SystemAuditLog,
     PlatformSetting, FranchiseRechargeRequest
 )
 from .calling_services import (
@@ -87,19 +88,15 @@ def dashboard(request):
     recent_recharges = StudentRecharge.objects.select_related('student', 'school', 'plan').order_by('-created_at')[:5]
 
     # Dynamic Dashboard Charts
-    plan_counts = {}
-    for s in School.objects.all():
-        if s.subscription_status == 'Suspended':
-            label = 'Suspended'
-        else:
-            label = (s.subscription_plan or 'Standard').strip()
-        plan_counts[label] = plan_counts.get(label, 0) + 1
-    sub_plans = list(plan_counts.keys())
-    sub_counts = list(plan_counts.values())
-    has_sub_data = any(c > 0 for c in sub_counts)
+    status_counts = {
+        'Active': active_campuses,
+        'Suspended': School.objects.filter(status='Suspended').count(),
+    }
+    school_status_labels = [k for k, v in status_counts.items() if v > 0]
+    school_status_values = [v for v in status_counts.values() if v > 0]
 
     month_cats = []
-    sub_rev_monthly = []
+    other_rev_monthly = []
     rech_rev_monthly = []
     has_rev_data = False
     now = today_date
@@ -111,21 +108,21 @@ def dashboard(request):
             recharges=Sum('amount', filter=Q(category='Student Recharge'), default=0),
             other=Sum('amount', filter=~Q(category='Student Recharge'), default=0),
         )
-        s_rev, r_rev = totals['other'], totals['recharges']
-        sub_rev_monthly.append(float(s_rev))
+        o_rev, r_rev = totals['other'], totals['recharges']
+        other_rev_monthly.append(float(o_rev))
         rech_rev_monthly.append(float(r_rev))
-        if s_rev > 0 or r_rev > 0:
+        if o_rev > 0 or r_rev > 0:
             has_rev_data = True
 
     sa_charts = {
         "revenueTrend": {
             "categories": month_cats if has_rev_data else [],
-            "subscriptions": sub_rev_monthly if has_rev_data else [],
+            "otherPayments": other_rev_monthly if has_rev_data else [],
             "recharges": rech_rev_monthly if has_rev_data else []
         },
-        "subscriptions": {
-            "categories": sub_plans if has_sub_data else [],
-            "data": sub_counts if has_sub_data else []
+        "schoolStatus": {
+            "categories": school_status_labels,
+            "data": school_status_values
         }
     }
 
@@ -158,7 +155,8 @@ def schools_list(request):
     suspended_campuses = School.objects.filter(status='Suspended').count()
     total_enrolled = Student.objects.count()
     avg_per_campus = int(total_enrolled / total_campuses) if total_campuses > 0 else 0
-    expiring_subs = School.objects.filter(subscription_status='Expiring').count()
+    total_devices = KioskDevice.objects.count()
+    online_devices = KioskDevice.objects.filter(status='Online').count()
     franchise_assigned_count = School.objects.filter(franchise__isnull=False).count()
     franchise_assigned_percent = f"{round((franchise_assigned_count / total_campuses * 100), 1)}%" if total_campuses > 0 else "0%"
     franchises = list(Franchise.objects.filter(status='Active').values('code', 'name'))
@@ -174,10 +172,7 @@ def schools_list(request):
             "adminName": s.admin_name,
             "adminEmail": s.admin_email,
             "students": s.students.count(),
-            "studentSeats": s.student_seats,
             "activeStudents": s.students.filter(status="Active").count(),
-            "subscriptionPlan": s.subscription_plan,
-            "subscriptionStatus": s.subscription_status,
             "status": s.status
         }
         for s in schools_qs
@@ -191,7 +186,8 @@ def schools_list(request):
         "suspended_campuses": suspended_campuses,
         "total_enrolled": f"{total_enrolled:,}",
         "avg_per_campus": avg_per_campus,
-        "expiring_subs": expiring_subs,
+        "total_devices": total_devices,
+        "online_devices": online_devices,
         "franchise_assigned_percent": franchise_assigned_percent,
         "franchises": franchises,
         "franchise_count": len(franchises)
@@ -220,7 +216,9 @@ def school_add(request):
         franchise = Franchise.objects.filter(Q(code=franchise_id) | Q(id=franchise_id if str(franchise_id).isdigit() else 0)).first()
 
         try:
-            seats = read_integer(request.POST.get('student_seats') or 550, 'Student seats', 1)
+            max_student_capacity = read_integer(
+                request.POST.get('max_student_capacity') or 550, 'Max student capacity', 1,
+            )
             daily_cap = read_integer(request.POST.get('daily_duration_cap') or 15, 'Daily duration cap', 1)
             hostel_blocks_count = read_integer(request.POST.get('hostel_blocks_count') or 4, 'Hostel blocks')
         except ValidationError as exc:
@@ -259,9 +257,7 @@ def school_add(request):
             secondary_contact_name=request.POST.get('secondary_contact_name', ''),
             secondary_contact_email=request.POST.get('secondary_contact_email', ''),
             secondary_contact_phone=request.POST.get('secondary_contact_phone', ''),
-            subscription_plan=request.POST.get('subscription_plan', 'Campus Growth Annual'),
-            billing_cycle=request.POST.get('billing_cycle', 'Annually'),
-            student_seats=seats,
+            max_student_capacity=max_student_capacity,
             enrolled_students=0,
             active_students=0,
             daily_duration_cap=daily_cap,
@@ -270,7 +266,6 @@ def school_add(request):
             allowed_calling_days=request.POST.get('allowed_calling_days', 'All 7 Days'),
             emergency_calling_allowed=True,
             status=status,
-            subscription_status="Active"
         )
 
         admin_user.set_password(admin_password)
@@ -340,14 +335,14 @@ def school_edit(request, school_id=None):
         school.secondary_contact_email = request.POST.get('secondary_contact_email', school.secondary_contact_email).strip()
         school.secondary_contact_phone = request.POST.get('secondary_contact_phone', school.secondary_contact_phone).strip()
 
-        # Subscription & calling caps
-        school.subscription_plan = request.POST.get('subscription_plan', school.subscription_plan)
-        school.billing_cycle = request.POST.get('billing_cycle', school.billing_cycle)
-        if request.POST.get('student_seats'):
+        # Capacity (Super Admin only) & calling caps
+        if request.POST.get('max_student_capacity'):
             try:
-                school.student_seats = int(request.POST['student_seats'])
-            except ValueError:
-                pass
+                school.max_student_capacity = read_integer(
+                    request.POST['max_student_capacity'], 'Max student capacity', 1,
+                )
+            except ValidationError as exc:
+                return invalid_form(exc)
         if request.POST.get('daily_duration_cap'):
             try:
                 school.daily_duration_cap = int(request.POST['daily_duration_cap'])
@@ -436,7 +431,6 @@ def school_details(request, school_id=None):
         'student_count': students.count(), 'active_student_count': students.filter(status='Active').count(),
         'administrators': SchoolAdminProfile.objects.filter(school=school),
         'devices': KioskDevice.objects.filter(school=school),
-        'subscriptions': CampusSubscription.objects.filter(school=school),
         'school_transactions': FinancialTransaction.objects.filter(school=school).order_by('-created_at')[:100],
         'call_count': calls.count(),
         'calling_minutes': round((calls.aggregate(total=Sum('duration_seconds'))['total'] or 0) / 60, 1),
@@ -462,7 +456,8 @@ def calling_duration(request):
     if policy_post and not policy_school:
         raise Http404('Select a school.')
     policy_form = SchoolCallingPolicyForm(
-        request.POST if policy_post else None, instance=policy_school, ceiling=rule.hard_max_call_duration,
+        request.POST if policy_post else None, instance=policy_school,
+        ceiling=rule.hard_max_call_duration, daily_ceiling=rule.max_daily_student_cap, enforce_ceiling=False,
     ) if policy_school else None
     if policy_post and policy_form.is_valid():
         policy_form.save()
@@ -568,9 +563,10 @@ def validity_overview(request):
 
 @transaction.atomic
 def recharges_overview(request):
-    """Super Admin: Dual Calling & Recharge Plans catalog and direct student allocation."""
+    """Super Admin: Filterable student bulk recharge desk, catalog plans, and franchise credit approvals."""
     if request.method == "POST":
         action = request.POST.get('action', 'allocate')
+        redirect_target = request.get_full_path()
         if action in ('approve_franchise_credit', 'reject_franchise_credit'):
             decision = 'Approved' if action == 'approve_franchise_credit' else 'Rejected'
             try:
@@ -592,6 +588,94 @@ def recharges_overview(request):
             log_admin_action(request, 'UPDATE', 'Recharge Plan', plan.code, 'Disabled calling plan.')
             messages.success(request, 'Plan disabled.')
             return redirect(request.path)
+
+        if action == 'bulk_allocate':
+            batch_token = (request.POST.get('batch_token') or '').strip()
+            completed_batches = list(request.session.get('completed_recharge_batches', []))
+            if batch_token and batch_token in completed_batches:
+                messages.error(request, 'This bulk recharge was already processed. Please open a new selection.')
+                return redirect(redirect_target)
+
+            student_ids = list(dict.fromkeys(s.strip() for s in request.POST.getlist('student_ids') if s.strip()))
+            if not student_ids:
+                messages.error(request, 'Select at least one student to recharge.')
+                return redirect(redirect_target)
+
+            plan_code = (request.POST.get('plan') or '').strip()
+            plan = get_object_or_404(RechargePlan, code=plan_code) if plan_code else None
+            plan_type = plan.plan_type if plan else (request.POST.get('plan_type') or '').strip()
+            if plan_type not in ('validity', 'pay_per_minute'):
+                messages.error(request, 'Select a valid recharge plan type.')
+                return redirect(redirect_target)
+
+            complimentary = plan_type == 'validity'
+            raw_amount = (request.POST.get('amount') or '').strip()
+            raw_days = (request.POST.get('validity_days') or '').strip()
+            note = (request.POST.get('note') or '').strip()[:100]
+            if not plan and plan_type == 'pay_per_minute' and not raw_amount:
+                messages.error(request, 'Enter a recharge amount (₹) for Pay-Per-Minute students.')
+                return redirect(redirect_target)
+
+            students_qs = Student.objects.filter(
+                Q(code__in=student_ids) | Q(calling_code__in=student_ids)
+            ).select_related('school').order_by('school__name', 'name')
+
+            succeeded = 0
+            total_amount = Decimal('0.00')
+            skipped = []
+            for student in students_qs:
+                if student.status != 'Active':
+                    skipped.append(f'{student.name} ({student.status})')
+                    continue
+                try:
+                    with transaction.atomic():
+                        recharge = RechargeService.process_recharge(
+                            student,
+                            plan=plan,
+                            amount=None if plan or complimentary else raw_amount,
+                            validity_days=raw_days or None,
+                            plan_type=plan_type,
+                            payment_mode='Super Admin Bulk Allocation',
+                            voucher_ref=(f'{note} [{batch_token}]' if note and batch_token else (note or batch_token))[:128],
+                            complimentary=complimentary,
+                        )
+                except ValueError as exc:
+                    skipped.append(f'{student.name} ({exc})')
+                    continue
+                succeeded += 1
+                total_amount += recharge.amount
+
+            if succeeded > 0:
+                if batch_token:
+                    completed_batches.append(batch_token)
+                    request.session['completed_recharge_batches'] = completed_batches[-20:]
+                summary_detail = (
+                    f'Bulk validity extension for {succeeded} student(s)'
+                    if complimentary else
+                    f'Bulk calling credit of ₹{total_amount:,.2f} for {succeeded} student(s)'
+                )
+                if skipped:
+                    summary_detail += f'; {len(skipped)} skipped'
+                log_admin_action(
+                    request, 'CREATE', 'Recharge Allocation',
+                    (batch_token or f'BULK-{uuid.uuid4().hex[:8].upper()}')[:64],
+                    summary_detail + (f' ({note})' if note else '') + '.',
+                )
+                msg = (
+                    f'Recharged {succeeded} student{"s" if succeeded != 1 else ""}'
+                    + ('' if complimentary else f' (₹{total_amount:,.2f} total)')
+                    + '.'
+                )
+                if skipped:
+                    preview = ', '.join(skipped[:5])
+                    more = f' and {len(skipped) - 5} more' if len(skipped) > 5 else ''
+                    msg += f' Skipped {len(skipped)}: {preview}{more}.'
+                messages.success(request, msg)
+            else:
+                reason = ', '.join(skipped[:5]) if skipped else 'No matching students found.'
+                messages.error(request, f'No students were recharged. {reason}')
+            return redirect(redirect_target)
+
         if action != 'allocate':
             return HttpResponseBadRequest('Select a recharge action.')
 
@@ -602,7 +686,7 @@ def recharges_overview(request):
         try:
             if not student:
                 raise ValueError('Select a student.')
-            plan_type = plan.plan_type if plan else request.POST.get('plan_type') or student.school.billing_plan_type
+            plan_type = plan.plan_type if plan else request.POST.get('plan_type') or student.billing_plan_type
             complimentary = plan_type == 'validity'
             recharge = RechargeService.process_recharge(
                 student, plan=plan, amount=None if plan or complimentary else request.POST.get('amount'),
@@ -620,12 +704,92 @@ def recharges_overview(request):
             messages.success(request, 'Validity extended without collecting payment.' if complimentary else 'Calling credit applied.')
         return redirect(request.path)
 
-    plans = RechargePlan.objects.select_related('school').all().order_by('plan_type', 'price')
-    schools = School.objects.all().order_by('name')
+    plans = list(RechargePlan.objects.select_related('school').all().order_by('plan_type', 'price'))
+    schools = list(School.objects.all().order_by('name'))
+    today = timezone.localdate()
+
+    filter_q = (request.GET.get('q') or '').strip()
+    filter_school = (request.GET.get('school') or '').strip()
+    filter_class = (request.GET.get('class_name') or '').strip()
+    filter_plan_type = (request.GET.get('plan_type') or '').strip()
+    filter_status = (request.GET.get('status') or '').strip()
+
+    students_qs = Student.objects.select_related('school').order_by('school__name', 'class_name', 'name')
+    class_source = Student.objects.all()
+    if filter_school:
+        students_qs = students_qs.filter(Q(school__code=filter_school) | Q(school_id=filter_school if filter_school.isdecimal() else 0))
+        class_source = class_source.filter(Q(school__code=filter_school) | Q(school_id=filter_school if filter_school.isdecimal() else 0))
+    if filter_q:
+        students_qs = students_qs.filter(
+            Q(name__icontains=filter_q) | Q(code__icontains=filter_q) | Q(calling_code__icontains=filter_q)
+        )
+    if filter_class:
+        students_qs = students_qs.filter(class_name=filter_class)
+    if filter_status == 'Active':
+        students_qs = students_qs.filter(status='Active')
+    elif filter_status == 'inactive':
+        students_qs = students_qs.exclude(status='Active')
+
+    student_rows = []
+    for s in students_qs:
+        avail_secs = RechargeService.available_seconds(s)
+        avail_mins = round(avail_secs / 60, 1)
+        has_wallet = avail_secs > 0
+        validity_active = bool(s.validity_expiry and s.validity_expiry >= today)
+        validity_expired = bool(s.validity_expiry and s.validity_expiry < today)
+        is_usable = validity_active or has_wallet
+        if filter_plan_type == 'pay_per_minute' and not has_wallet:
+            continue
+        if filter_plan_type == 'validity' and not validity_active:
+            continue
+        if filter_status == 'expired_zero' and is_usable:
+            continue
+        if filter_status == 'low_balance':
+            low_wallet = avail_mins <= 15
+            expiring_validity = bool(s.validity_expiry and s.validity_expiry <= today + timedelta(days=7))
+            if not (low_wallet and (not validity_active or expiring_validity)):
+                continue
+        student_rows.append({
+            'student': s,
+            'is_ppm': s.billing_plan_type == 'pay_per_minute',
+            'plan_type': s.billing_plan_type,
+            'has_wallet': has_wallet,
+            'avail_mins': int(avail_mins) if float(avail_mins).is_integer() else avail_mins,
+            'wallet_balance': s.wallet_balance,
+            'validity_active': validity_active,
+            'validity_expired': validity_expired,
+            'is_expired': not is_usable,
+        })
+
+    class_names = sorted({c for c in class_source.values_list('class_name', flat=True) if c})
+    active_plans_payload = [
+        {
+            'code': p.code,
+            'name': p.name,
+            'plan_type': p.plan_type,
+            'price': str(p.price),
+            'validity_days': p.validity_days,
+            'school_code': p.school.code if p.school else '',
+        }
+        for p in plans if p.status == 'Active'
+    ]
 
     context = {
         "plans": plans,
+        "active_plans_json": json.dumps(active_plans_payload),
         "schools": schools,
+        "class_names": class_names,
+        "student_rows": student_rows,
+        "selected_filters": {
+            "q": filter_q,
+            "school": filter_school,
+            "class_name": filter_class,
+            "plan_type": filter_plan_type,
+            "status": filter_status,
+        },
+        "has_active_filters": any([filter_q, filter_school, filter_class, filter_plan_type, filter_status]),
+        "batch_token": str(uuid.uuid4()),
+        "today_date": today,
         "pending_franchise_credits": FranchiseRechargeRequest.objects.filter(status='Pending')
             .select_related('student', 'school', 'franchise', 'plan').order_by('created_at')[:50],
     }
@@ -1324,132 +1488,12 @@ def device_delete(request):
     return redirect('/super-admin/devices/list.html')
 
 
-# --- Subscriptions & Payments ---
-
-def subscriptions_overview(request):
-    """
-    Super Admin: Institutional SaaS Subscription Contracts & ARR Ledger.
-    """
-    subs_qs = CampusSubscription.objects.select_related('school', 'school__franchise').order_by('-id')
-    arr_total_val = subs_qs.filter(status='Active').aggregate(t=Sum('contract_value'))['t'] or 0
-    arr_total = f"₹{int(arr_total_val):,}" if arr_total_val > 0 else "₹0" 
-    active_contracts = subs_qs.filter(status='Active').count()
-    expiring_soon = subs_qs.filter(status='Expiring Soon').count()
-    expired_contracts = subs_qs.filter(status__in=['Expired', 'Past Due']).count()
-
-    subscriptions_data = [
-        {
-            "id": s.subscription_id,
-            "school": s.school.name,
-            "franchise": s.school.franchise.name if s.school.franchise else "Direct Institutional",
-            "planName": s.plan_name,
-            "studentSeats": s.student_seats,
-            "deviceSeats": s.device_seats,
-            "amount": float(s.contract_value),
-            "expiryDate": s.expiry_date.strftime("%Y-%m-%d"),
-            "autoRenew": "Auto-Renew Enabled" if s.auto_renew else "Manual Renewal",
-            "status": s.status
-        }
-        for s in subs_qs
-    ]
-
-    context = {
-        "subscriptions": subs_qs,
-        "subscriptions_json": json.dumps(subscriptions_data),
-        "arr_total": arr_total,
-        "active_contracts": active_contracts,
-        "expiring_soon": expiring_soon,
-        "expired_contracts": expired_contracts,
-    }
-    return render(request, 'super-admin/subscriptions/overview.html', context)
-
-
-class SubscriptionContractForm(forms.Form):
-    planName = forms.ChoiceField(widget=forms.Select(attrs={'class': 's2d-select'}))
-    studentSeats = forms.IntegerField(
-        min_value=1, max_value=2_147_483_647, widget=forms.NumberInput(attrs={'class': 's2d-input'}),
-    )
-    deviceSeats = forms.IntegerField(
-        min_value=1, max_value=2_147_483_647, widget=forms.NumberInput(attrs={'class': 's2d-input'}),
-    )
-    expiryDate = forms.DateField(
-        input_formats=['%Y-%m-%d'],
-        widget=forms.DateInput(format='%Y-%m-%d', attrs={'class': 's2d-input', 'type': 'date'}),
-    )
-
-
-@transaction.atomic
-def subscription_create(request):
-    """Create or edit a campus subscription contract."""
-    schools = School.objects.all().order_by('name')
-    subscription = None
-    subscription_id = request.GET.get('id')
-    if subscription_id is not None:
-        subscription = get_object_or_404(CampusSubscription.objects.select_related('school'), subscription_id=subscription_id)
-    plans = {
-        'Enterprise Boarding Annual': ('₹8,40,000', 840000, 'Enterprise Boarding', 'Annual'),
-        'Campus Growth Annual': ('₹5,90,000', 590000, 'Standard Campus', 'Annual'),
-        'Standard Hostel Quarterly': ('₹1,85,000', 185000, 'Standard Campus', 'Quarterly'),
-    }
-    if subscription:
-        plans[subscription.plan_name] = (
-            f'₹{subscription.contract_value:,.2f}', subscription.contract_value, subscription.tier,
-            subscription.billing_cycle,
-        )
-
-    initial = {
-        'planName': subscription.plan_name if subscription else 'Enterprise Boarding Annual',
-        'studentSeats': subscription.student_seats if subscription else 750,
-        'deviceSeats': subscription.device_seats if subscription else 35,
-        'expiryDate': subscription.expiry_date if subscription else timezone.localdate() + timedelta(days=365),
-    }
-    is_post = request.method == 'POST'
-    data = request.POST.copy() if is_post else None
-    if is_post:
-        for field in ('planName', 'studentSeats', 'deviceSeats'):
-            data.setdefault(field, initial[field])
-    form = SubscriptionContractForm(data, initial=initial)
-    form.fields['planName'].choices = [(name, f'{name} ({details[0]})') for name, details in plans.items()]
-    school = subscription.school if subscription else None
-
-    if is_post and not subscription:
-        school = get_object_or_404(schools, code=data.get('school'))
-    if is_post and form.is_valid():
-        plan_name = form.cleaned_data['planName']
-        action = 'UPDATE' if subscription else 'CREATE'
-        new_subscription = subscription is None
-        if new_subscription:
-            subscription = CampusSubscription(
-                subscription_id=f'SUB-{timezone.localdate().year}-{uuid.uuid4().hex[:12].upper()}',
-                school=school,
-            )
-        updated_fields = ['student_seats', 'device_seats', 'expiry_date']
-        if new_subscription or subscription.plan_name != plan_name:
-            _, subscription.contract_value, subscription.tier, subscription.billing_cycle = plans[plan_name]
-            subscription.plan_name = plan_name
-            updated_fields.extend(['plan_name', 'contract_value', 'tier', 'billing_cycle'])
-        subscription.student_seats = form.cleaned_data['studentSeats']
-        subscription.device_seats = form.cleaned_data['deviceSeats']
-        subscription.expiry_date = form.cleaned_data['expiryDate']
-        if new_subscription:
-            subscription.save()
-        else:
-            subscription.save(update_fields=updated_fields)
-        log_admin_action(
-            request, action_type=action, domain='CampusSubscription',
-            target_id=subscription.subscription_id,
-            description=f'Saved {subscription.plan_name} for {school.name} (₹{subscription.contract_value:,.2f}).',
-        )
-        return redirect('/super-admin/subscriptions/overview.html')
-
-    return render(request, 'super-admin/subscriptions/create.html', {
-        'schools': schools, 'subscription': subscription, 'selected_school': school, 'form': form,
-    }, status=400 if is_post else 200)
+# --- Payments ---
 
 
 def payments_overview(request):
     """
-    Super Admin: Consolidated Payments Ledger across subscriptions and recharges.
+    Super Admin: Consolidated Payments Ledger across student recharges and allocations.
     """
     txns_qs = FinancialTransaction.objects.select_related('school', 'franchise', 'student').order_by('-created_at')
     settled_val = txns_qs.filter(status='Successful').aggregate(t=Sum('amount'))['t'] or 0
@@ -1572,10 +1616,7 @@ def reports_overview(request):
             "adminName": s.admin_name,
             "adminEmail": s.admin_email,
             "students": s.students.count(),
-            "studentSeats": s.student_seats or 50,
             "activeStudents": s.students.filter(status='Active').count(),
-            "subscriptionPlan": s.subscription_plan or "Enterprise Boarding",
-            "subscriptionStatus": s.subscription_status or "Active",
             "status": s.status
         }
         for s in schools_qs
@@ -1602,7 +1643,7 @@ def export_reports_csv(request):
     writer = csv.writer(response)
     writer.writerow([
         "School Code", "Campus Name", "City", "Franchise Partner",
-        "Enrolled Students", "Active Boarders", "Kiosk Devices", "Daily Duration Cap", "Subscription Status"
+        "Enrolled Students", "Active Boarders", "Kiosk Devices", "Daily Duration Cap", "Status"
     ])
 
     for s in School.objects.select_related('franchise').all().order_by('code'):
@@ -1615,7 +1656,7 @@ def export_reports_csv(request):
             s.active_students,
             s.device_count,
             s.daily_duration_cap,
-            s.subscription_status
+            s.status
         ])
 
     return response
@@ -1959,54 +2000,6 @@ def device_toggle_status(request):
         log_admin_action(request, 'UPDATE', 'KioskDevice', device.device_id,
                          f'Changed kiosk status via table toggle to {device.status}.')
     return JsonResponse({'status': 'success', 'new_status': target, 'count': len(devices)})
-
-
-@transaction.atomic
-def subscription_renew(request):
-    """Super Admin: Renew campus subscription term by +1 or more years."""
-    if request.method != "POST":
-        return JsonResponse({"error": "POST_REQUIRED"}, status=405)
-    data = _parse_admin_post_data(request)
-    try:
-        years = read_integer(data.get('years', 1), 'Renewal term (years)', 1, 100)
-    except ValidationError as exc:
-        return JsonResponse({'error': 'INVALID_RENEWAL_TERM', 'message': exc.messages[0]}, status=400)
-
-    subscriptions = CampusSubscription.objects.select_for_update().select_related('school')
-    identifier = data.get('subscription_id') or data.get('id')
-    try:
-        if identifier:
-            sub = scoped_record(subscriptions, identifier, 'subscription_id')
-        else:
-            school_code = data.get('school_code') or data.get('school')
-            sub = subscriptions.filter(school__code=school_code).order_by('-start_date', '-pk').first()
-            if sub is None:
-                sub = scoped_record(subscriptions, school_code, 'subscription_id')
-    except Http404:
-        return JsonResponse({'error': 'SUBSCRIPTION_NOT_FOUND', 'message': 'Subscription not found.'}, status=404)
-
-    base_date = max(sub.expiry_date, timezone.localdate())
-    expiry_year = base_date.year + years
-    if expiry_year > 9999:
-        return JsonResponse({'error': 'INVALID_EXPIRY_DATE', 'message': 'Renewal exceeds the valid date range.'}, status=400)
-    last_day = monthrange(expiry_year, base_date.month)[1]
-    new_expiry_date = base_date.replace(year=expiry_year, day=min(base_date.day, last_day))
-    sub.expiry_date = new_expiry_date
-    sub.status = 'Active'
-    sub.save(update_fields=['expiry_date', 'status'])
-    if sub.school.status != 'Active':
-        sub.school.status = 'Active'
-        sub.school.save(update_fields=['status'])
-
-    log_admin_action(
-        request, action_type='UPDATE', domain='Subscription Management',
-        target_id=sub.subscription_id, description=f'Subscription renewed through {new_expiry_date}.',
-    )
-    return JsonResponse({
-        'status': 'success', 'school': sub.school.name, 'expiry_date': new_expiry_date.isoformat(),
-        'new_status': sub.status,
-    })
-
 
 
 def render_admin_page(request, path):

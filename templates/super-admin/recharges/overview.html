@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Recharge Plans & Overview — Super Admin — Source 2 Destination</title>
+  <title>Plans &amp; Recharges — Super Admin — Source 2 Destination</title>
   <link rel="icon" type="image/svg+xml" href="{% static 'icons/favicon.svg' %}">
   <link rel="stylesheet" href="{% static 'vendor/bootstrap.min.css' %}">
   <script src="{% static 'vendor/tailwind-config.js' %}"></script>
@@ -17,8 +17,119 @@
   <link rel="stylesheet" href="{% static 'css/charts.css' %}">
   <link rel="stylesheet" href="{% static 'css/animations.css' %}">
   <link rel="stylesheet" href="{% static 'css/responsive.css' %}">
+  <style>
+    .bulk-action-bar {
+      position: sticky;
+      top: 10px;
+      z-index: 20;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 16px;
+      border-radius: 10px;
+      background: #0f172a;
+      color: #f8fafc;
+      box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.25);
+    }
+    .bulk-action-bar[hidden] { display: none !important; }
+    .bulk-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 1050;
+      background: rgba(15, 23, 42, 0.55);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .bulk-modal-backdrop[hidden] { display: none !important; }
+    .bulk-modal-dialog {
+      width: 100%;
+      max-width: 520px;
+      background: #ffffff;
+      border-radius: 12px;
+      box-shadow: 0 25px 50px -12px rgba(15, 23, 42, 0.35);
+      overflow: hidden;
+    }
+    .student-row-selected td {
+      background: #eff6ff !important;
+    }
+    .recharge-filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--s2d-border, #e2e8f0);
+      background: #f8fafc;
+    }
+    .recharge-filter-search {
+      position: relative;
+      flex: 1 1 210px;
+      min-width: 180px;
+    }
+    .recharge-filter-search i,
+    .recharge-filter-search svg {
+      position: absolute;
+      left: 10px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 15px;
+      height: 15px;
+      color: #64748b;
+      pointer-events: none;
+    }
+    .recharge-filter-search .s2d-input {
+      padding-left: 32px;
+      height: 36px;
+      font-size: 0.84rem;
+      background: #fff;
+    }
+    .recharge-filter-select {
+      flex: 0 1 155px;
+      min-width: 120px;
+      height: 36px !important;
+      padding-top: 4px !important;
+      padding-bottom: 4px !important;
+      font-size: 0.83rem !important;
+      background-color: #fff !important;
+    }
+    .recharge-filter-btn {
+      height: 36px;
+      padding: 0 14px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .tab-count-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 20px;
+      height: 19px;
+      padding: 0 6px;
+      margin-left: 6px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      background: #e2e8f0;
+      color: #334155;
+    }
+    .s2d-tab-btn.active .tab-count-pill {
+      background: rgba(239, 68, 68, 0.12);
+      color: #dc2626;
+    }
+    #bulkStudentsTable td,
+    #bulkStudentsTable th {
+      vertical-align: middle;
+    }
+    #bulkStudentsTable tbody tr:hover td {
+      background: #f8fafc;
+    }
+  </style>
 </head>
-<body data-role="super-admin" data-root="../../" data-route="super-admin/recharges/overview.html" data-section="Recharge Management" data-page-title="Plans & Credit Allocation">
+<body data-role="super-admin" data-root="../../" data-route="super-admin/recharges/overview.html" data-section="Calling &amp; Plans" data-page-title="Plans &amp; Recharges">
   <div class="app-shell">
     <aside class="app-sidebar" id="app-sidebar">
       {% include 'includes/sidebar_super_admin.html' %}
@@ -27,157 +138,302 @@
       <header class="app-topbar" id="app-topbar"></header>
       <main class="app-content">
 
-        <!-- Sleek Action Toolbar -->
-        {% for message in messages %}<div class="alert alert-{% if message.tags == "error" %}danger{% else %}success{% endif %}" role="status">{{ message }}</div>{% endfor %}
+        {% for message in messages %}
+          <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}success{% endif %} mb-3" role="status">{{ message }}</div>
+        {% endfor %}
+
+        <!-- Top Toolbar -->
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3 pb-2 border-bottom border-s2d">
           <div class="d-flex align-items-center gap-2">
             <span class="d-inline-block" style="width:8px;height:8px;border-radius:50%;background:#4f46e5;"></span>
-            <span class="fw-semibold text-heading" style="font-size:0.92rem;">Plans &amp; Recharges Overview</span>
+            <span class="fw-semibold text-heading" style="font-size:0.92rem;">Plans &amp; Recharges</span>
           </div>
-          <div class="d-flex align-items-center gap-2"><a href="history.html" class="btn-s2d btn-s2d-secondary"><i data-lucide="history"></i><span>Recharge Ledger</span></a>
-            <a href="/super-admin/recharges/create-plan.html" class="btn-s2d btn-s2d-primary"><i data-lucide="plus"></i><span>Create Plan</span></a></div>
-        </div>
-        <div class="row g-3 mb-3">
-          <div class="col-md-6">
-            <div class="s2d-callout sky mb-0 h-100">
-              <i data-lucide="calendar-check-2"></i>
-              <div><strong>Option A: Validity-Based Plan</strong><br>Fixed validity period with a 5-minute automatic call cut-off.</div>
-            </div>
-          </div>
-          <div class="col-md-6">
-            <div class="s2d-callout emerald mb-0 h-100">
-              <i data-lucide="indian-rupee"></i>
-              <div><strong>Option B: Pay-Per-Minute Plan (₹1 = 1 Min)</strong><br>Example: ₹100 recharge = 100 minutes. Deducted by actual usage until ₹0.</div>
-            </div>
+          <div class="d-flex align-items-center gap-2">
+            <a href="history.html" class="btn-s2d btn-s2d-secondary"><i data-lucide="history"></i><span>Recharge Ledger</span></a>
+            <a href="/super-admin/recharges/create-plan.html" class="btn-s2d btn-s2d-primary"><i data-lucide="plus"></i><span>Create Plan</span></a>
           </div>
         </div>
-        <div class="row g-3 mb-4">
-          {% for p in plans %}
-          <div class="col-md-4">
-            <div class="s2d-card h-100">
-              <div class="s2d-card-header">
-                <div>
-                  <span class="s2d-badge {% if p.plan_type == 'pay_per_minute' %}s2d-badge-success{% else %}s2d-badge-indigo{% endif %} mb-1">
-                    {% if p.plan_type == 'pay_per_minute' %}Pay-Per-Minute{% else %}Validity-Based{% endif %}{% if p.school %} · {{ p.school.code }}{% endif %}
-                  </span>
-                  <h3 class="s2d-card-title">{{ p.name }}</h3>
+
+        <!-- Tabs -->
+        <div class="s2d-tabs mb-3" data-s2d-tabs="sa-recharge-tabs" role="tablist">
+          <button type="button" class="s2d-tab-btn active" data-tab-target="sa-tab-students">Students <span class="tab-count-pill">{{ student_rows|length }}</span></button>
+          <button type="button" class="s2d-tab-btn" data-tab-target="sa-tab-requests">Pending Requests <span class="tab-count-pill">{{ pending_franchise_credits|length }}</span></button>
+          <button type="button" class="s2d-tab-btn" data-tab-target="sa-tab-plans">Plans <span class="tab-count-pill">{{ plans|length }}</span></button>
+        </div>
+
+        <div id="sa-recharge-tabs">
+          <!-- Tab 1: Students & Bulk Recharge -->
+          <div class="s2d-tab-panel active" id="sa-tab-students">
+
+            <!-- Sticky Bulk Selection Action Bar -->
+            <div id="bulkActionBar" class="bulk-action-bar mb-3" hidden>
+              <div class="d-flex flex-wrap align-items-center gap-2">
+                <span class="fw-semibold" id="bulkSelectedCount">0 students selected</span>
+                <button type="button" id="bulkClearBtn" class="btn-s2d btn-s2d-ghost btn-xs-s2d" style="color:#cbd5e1;">Clear</button>
+              </div>
+              <button type="button" id="openBulkModalBtn" class="btn-s2d btn-s2d-primary btn-sm-s2d">
+                <i data-lucide="zap"></i>
+                <span id="openBulkModalLabel">Recharge Selected</span>
+              </button>
+            </div>
+
+            <!-- Integrated Filter Bar + Students Table Card -->
+            <div class="s2d-card overflow-hidden">
+              <form method="get" class="recharge-filter-bar" role="search" aria-label="Filter students">
+                <div class="recharge-filter-search">
+                  <i data-lucide="search"></i>
+                  <input id="filterQ" type="text" name="q" value="{{ selected_filters.q }}" class="s2d-input" placeholder="Search name, code, or calling code..." aria-label="Search student">
                 </div>
-                <div class="h2-s2d mb-0 mono-code">₹{{ p.price }}</div>
-              </div>
-              <div class="s2d-card-body">
-                {% if p.plan_type == 'pay_per_minute' %}
-                <p class="text-secondary-s2d mb-3">Talk time at the school rate calling minutes (₹1/min) · Deducted by actual usage until ₹0.</p>
-                {% else %}
-                <p class="text-secondary-s2d mb-3">{{ p.validity_days }} days validity · {{ p.per_call_cap }}-minute automatic call cut-off.</p>
-                {% endif %}
-                <div class="d-flex gap-2">
-                  <a href="/super-admin/recharges/create-plan.html?plan={{ p.code }}" class="btn-s2d btn-s2d-secondary btn-sm-s2d flex-grow-1">Edit Plan</a>
-                  {% if p.status == "Active" %}<form method="post">
-                    {% csrf_token %}
-                    <input type="hidden" name="action" value="disable_plan">
-                    <input type="hidden" name="plan_code" value="{{ p.code }}">
-                    <button type="submit" class="btn-s2d btn-s2d-danger-outline btn-sm-s2d">Disable</button>
-                  </form>{% endif %}
-                </div>
-              </div>
-            </div>
-          </div>
-          {% empty %}
-          <div class="col-12">
-            <div class="s2d-callout sky">
-              <i data-lucide="info"></i>
-              <div><strong>No Recharge Plans Created Yet</strong><br>Click <strong>Create Recharge Plan</strong> above to add a <strong>Validity-Based Plan</strong> (5-min cut-off) or <strong>Pay-Per-Minute Plan</strong> (₹1 = 1 min), or allocate directly below.</div>
-            </div>
-          </div>
-          {% endfor %}
-        </div>
-        <div class="s2d-card mb-4">
-          <div class="s2d-card-header"><h3 class="s2d-card-title">Pending Franchise Credit Requests</h3></div>
-          <div class="s2d-table-wrap">
-            <table class="s2d-table">
-              <thead><tr><th>Franchise</th><th>School / Student</th><th>Plan</th><th>Amount</th><th>Decision</th></tr></thead>
-              <tbody>
-                {% for item in pending_franchise_credits %}
-                  <tr>
-                    <td>{{ item.franchise.name }}</td><td>{{ item.school.name }} / {{ item.student.name }}</td>
-                    <td>{{ item.plan.name }}</td><td>₹{{ item.quoted_amount }}</td>
-                    <td>
-                      <form method="post" class="d-flex gap-2">
-                        {% csrf_token %}
-                        <input type="hidden" name="request_id" value="{{ item.request_id }}">
-                        <button class="btn-s2d btn-s2d-primary btn-sm-s2d" name="action" value="approve_franchise_credit">Approve Credit</button>
-                        <button class="btn-s2d btn-s2d-secondary btn-sm-s2d" name="action" value="reject_franchise_credit">Reject</button>
-                      </form>
-                    </td>
-                  </tr>
-                {% empty %}<tr><td colspan="5">No pending franchise requests.</td></tr>{% endfor %}
-              </tbody>
-            </table>
-          </div>
-        </div>
-        <div class="s2d-card"><div class="s2d-card-header"><h3 class="s2d-card-title">Direct Calling Plan / Credit Allocation</h3></div><div class="s2d-card-body">
-          <form method="post">
-            {% csrf_token %}
-            <input type="hidden" name="action" value="allocate">
-            <div class="row g-3 align-items-end">
-              <div class="col-md-3 s2d-field mb-0">
-                <label class="s2d-label">Plan Type <span class="req-star">*</span></label>
-                <select name="plan_type" id="allocPlanType" class="s2d-select" required>
-                  <option value="validity">Validity-Based Plan</option>
-                  <option value="pay_per_minute">Pay-Per-Minute Top-Up (₹1 = 1 Min)</option>
-                </select>
-              </div>
-              <div class="col-md-3 s2d-field mb-0">
-                <label class="s2d-label">Student Code <span class="req-star">*</span></label>
-                <input type="text" name="target_code" class="s2d-input mono-code" placeholder="e.g. STU-4001 or 8801" required>
-              </div>
-              {% if plans %}
-              <div class="col-md-2 s2d-field mb-0">
-                <label class="s2d-label">Catalog Plan (Optional)</label>
-                <select name="plan" id="allocPlan" class="s2d-select">
-                  <option value="">Custom Below</option>
-                  {% for p in plans %}
-                  {% if p.status == "Active" %}<option value="{{ p.code }}" data-plan-type="{{ p.plan_type }}">{{ p.name }}{% if p.plan_type == "pay_per_minute" %} (₹{{ p.price }} credit){% endif %}</option>{% endif %}
+                <select id="filterSchool" name="school" class="s2d-select recharge-filter-select" aria-label="Filter by school">
+                  <option value="">All Schools</option>
+                  {% for sc in schools %}
+                    <option value="{{ sc.code }}" {% if selected_filters.school == sc.code or selected_filters.school == sc.pk|stringformat:"s" %}selected{% endif %}>{{ sc.name }}</option>
                   {% endfor %}
                 </select>
+                <select id="filterClass" name="class_name" class="s2d-select recharge-filter-select" style="flex-basis:140px;" aria-label="Filter by class">
+                  <option value="">All Classes</option>
+                  {% for cname in class_names %}
+                    <option value="{{ cname }}" {% if selected_filters.class_name == cname %}selected{% endif %}>{{ cname }}</option>
+                  {% endfor %}
+                </select>
+                <select id="filterPlanType" name="plan_type" class="s2d-select recharge-filter-select" style="flex-basis:165px;" aria-label="Filter by plan type">
+                  <option value="">All Plans</option>
+                  <option value="validity" {% if selected_filters.plan_type == 'validity' %}selected{% endif %}>Validity-Based</option>
+                  <option value="pay_per_minute" {% if selected_filters.plan_type == 'pay_per_minute' %}selected{% endif %}>Pay-Per-Minute</option>
+                </select>
+                <select id="filterStatus" name="status" class="s2d-select recharge-filter-select" style="flex-basis:155px;" aria-label="Filter by status or balance">
+                  <option value="">All Status</option>
+                  <option value="Active" {% if selected_filters.status == 'Active' %}selected{% endif %}>Active</option>
+                  <option value="expired_zero" {% if selected_filters.status == 'expired_zero' %}selected{% endif %}>Expired / ₹0</option>
+                  <option value="low_balance" {% if selected_filters.status == 'low_balance' %}selected{% endif %}>Low Balance (≤ 15m)</option>
+                  <option value="inactive" {% if selected_filters.status == 'inactive' %}selected{% endif %}>Inactive / Suspended</option>
+                </select>
+                <button type="submit" class="btn-s2d btn-s2d-primary btn-sm-s2d recharge-filter-btn">
+                  <i data-lucide="filter"></i><span>Filter</span>
+                </button>
+                {% if has_active_filters %}
+                  <a href="{% url 'source2destination:super_admin_recharges_overview_html' %}" class="btn-s2d btn-s2d-secondary btn-sm-s2d recharge-filter-btn" title="Clear filters">Clear</a>
+                {% endif %}
+              </form>
+
+              <div class="s2d-table-wrap">
+                <table class="s2d-table" id="bulkStudentsTable">
+                  <thead>
+                    <tr>
+                      <th style="width:42px;">
+                        <input type="checkbox" id="selectAllStudents" class="s2d-checkbox" aria-label="Select all students">
+                      </th>
+                      <th>Student</th>
+                      <th>School</th>
+                      <th>Class / Section</th>
+                      <th>Balance / Expiry</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {% for row in student_rows %}
+                      <tr class="bulk-student-row">
+                        <td>
+                          <input
+                            type="checkbox"
+                            class="s2d-checkbox student-select-cb"
+                            value="{{ row.student.code }}"
+                            data-name="{{ row.student.name }}"
+                            data-school-code="{{ row.student.school.code }}"
+                            data-school-name="{{ row.student.school.name }}"
+                            data-plan-type="{{ row.plan_type }}"
+                            data-status="{{ row.student.status }}"
+                            aria-label="Select {{ row.student.name }}"
+                          >
+                        </td>
+                        <td>
+                          <span class="cell-primary">{{ row.student.name }}</span>
+                          <span class="cell-sub mono-code">{{ row.student.calling_code }} · {{ row.student.code }}</span>
+                        </td>
+                        <td>
+                          <div>{{ row.student.school.name }}</div>
+                        </td>
+                        <td>{{ row.student.class_name }}{% if row.student.section %} <span class="text-secondary-s2d">· {{ row.student.section }}</span>{% endif %}</td>
+                        <td>
+                          <div class="d-flex flex-column gap-1">
+                            <div class="d-flex align-items-center gap-1 flex-wrap">
+                              <span class="s2d-badge s2d-badge-success">Wallet</span>
+                              <span class="mono-code fw-semibold">₹{{ row.wallet_balance|floatformat:2 }}</span>
+                              <span class="text-secondary-s2d" style="font-size:0.78rem;">({{ row.avail_mins }}m)</span>
+                            </div>
+                            <div class="d-flex align-items-center gap-1 flex-wrap">
+                              <span class="s2d-badge {% if row.validity_active %}s2d-badge-info{% else %}s2d-badge-danger{% endif %}">Validity</span>
+                              {% if row.student.validity_expiry %}
+                                <span class="mono-code" style="font-size:0.8rem;">{{ row.student.validity_expiry|date:"Y-m-d" }}</span>
+                                <span class="{% if row.validity_active %}text-success{% else %}text-danger{% endif %}" style="font-size:0.76rem;">{% if row.validity_active %}Active{% else %}Expired{% endif %}</span>
+                              {% else %}
+                                <span class="text-secondary-s2d" style="font-size:0.78rem;">Not set</span>
+                              {% endif %}
+                            </div>
+                          </div>
+                        </td>
+                        <td>
+                          <span class="s2d-badge {% if row.student.status == 'Active' %}s2d-badge-success{% elif row.student.status == 'Suspended' %}s2d-badge-danger{% else %}s2d-badge-warning{% endif %}">{{ row.student.status }}</span>
+                        </td>
+                      </tr>
+                    {% empty %}
+                      <tr>
+                        <td colspan="6" class="text-center text-secondary-s2d py-5">
+                          No students match the current filters.
+                        </td>
+                      </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
               </div>
-              {% endif %}
-              <div class="col-md-2 s2d-field mb-0" id="allocAmtWrap">
-                <label class="s2d-label">Calling Credit (₹)</label>
-                <input type="number" min="0.01" step="0.01" name="amount" class="s2d-input">
-              </div>
-              <div class="col-md-2 s2d-field mb-0" id="allocDaysWrap">
-                <label class="s2d-label">Validity (Days)</label>
-                <input type="number" min="1" max="365" name="validity_days" class="s2d-input" placeholder="School default">
-              </div>
-              <div class="col-md-2"><button type="submit" class="btn-s2d btn-s2d-primary w-100"><i data-lucide="zap"></i><span>Apply</span></button></div>
             </div>
-          </form>
-        </div></div>
-        <script>
-          document.addEventListener('DOMContentLoaded', function() {
-            const sel = document.getElementById('allocPlanType');
-            const plan = document.getElementById('allocPlan');
-            const amtWrap = document.getElementById('allocAmtWrap');
-            const daysWrap = document.getElementById('allocDaysWrap');
-            function syncAlloc() {
-              const type = plan?.selectedOptions[0]?.dataset.planType || sel.value;
-              const custom = !plan?.value;
-              const showAmount = custom && type === 'pay_per_minute';
-              const showDays = custom && type === 'validity';
-              amtWrap.hidden = !showAmount;
-              daysWrap.hidden = !showDays;
-              amtWrap.querySelector('input').disabled = !showAmount;
-              amtWrap.querySelector('input').required = showAmount;
-              daysWrap.querySelector('input').disabled = !showDays;
-            }
-            sel.addEventListener('change', syncAlloc);
-            plan?.addEventListener('change', syncAlloc);
-            syncAlloc();
-          });
-        </script>
-    
+          </div>
+
+          <!-- Tab 2: Pending Franchise Credit Requests -->
+          <div class="s2d-tab-panel" id="sa-tab-requests">
+            <div class="s2d-card">
+              <div class="s2d-table-wrap">
+                <table class="s2d-table">
+                  <thead>
+                    <tr><th>Franchise</th><th>School / Student</th><th>Plan</th><th>Amount</th><th>Decision</th></tr>
+                  </thead>
+                  <tbody>
+                    {% for item in pending_franchise_credits %}
+                      <tr>
+                        <td>{{ item.franchise.name }}</td>
+                        <td>{{ item.school.name }} / {{ item.student.name }}</td>
+                        <td>{{ item.plan.name }}</td>
+                        <td class="mono-code">₹{{ item.quoted_amount }}</td>
+                        <td>
+                          <form method="post" class="d-flex gap-2">
+                            {% csrf_token %}
+                            <input type="hidden" name="request_id" value="{{ item.request_id }}">
+                            <button class="btn-s2d btn-s2d-primary btn-sm-s2d" name="action" value="approve_franchise_credit">Approve Credit</button>
+                            <button class="btn-s2d btn-s2d-secondary btn-sm-s2d" name="action" value="reject_franchise_credit">Reject</button>
+                          </form>
+                        </td>
+                      </tr>
+                    {% empty %}
+                      <tr><td colspan="5" class="text-center text-secondary-s2d py-4">No pending franchise requests.</td></tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 3: Catalog Plans -->
+          <div class="s2d-tab-panel" id="sa-tab-plans">
+            <div class="row g-3">
+              {% for p in plans %}
+                <div class="col-md-4">
+                  <div class="s2d-card h-100">
+                    <div class="s2d-card-header">
+                      <div>
+                        <span class="s2d-badge {% if p.plan_type == 'pay_per_minute' %}s2d-badge-success{% else %}s2d-badge-indigo{% endif %} mb-1">
+                          {% if p.plan_type == 'pay_per_minute' %}Pay-Per-Minute{% else %}Validity-Based{% endif %}{% if p.school %} · {{ p.school.code }}{% endif %}
+                        </span>
+                        <h3 class="s2d-card-title">{{ p.name }}</h3>
+                      </div>
+                      <div class="h2-s2d mb-0 mono-code">₹{{ p.price }}</div>
+                    </div>
+                    <div class="s2d-card-body">
+                      {% if p.plan_type == 'pay_per_minute' %}
+                        <p class="text-secondary-s2d mb-3">Talk time at the school rate (₹1/min) · Deducted by actual usage until ₹0.</p>
+                      {% else %}
+                        <p class="text-secondary-s2d mb-3">{{ p.validity_days }} days validity · {{ p.per_call_cap }}-minute automatic call cut-off.</p>
+                      {% endif %}
+                      <div class="d-flex gap-2">
+                        <a href="/super-admin/recharges/create-plan.html?plan={{ p.code }}" class="btn-s2d btn-s2d-secondary btn-sm-s2d flex-grow-1">Edit Plan</a>
+                        {% if p.status == "Active" %}
+                          <form method="post">
+                            {% csrf_token %}
+                            <input type="hidden" name="action" value="disable_plan">
+                            <input type="hidden" name="plan_code" value="{{ p.code }}">
+                            <button type="submit" class="btn-s2d btn-s2d-danger-outline btn-sm-s2d">Disable</button>
+                          </form>
+                        {% endif %}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              {% empty %}
+                <div class="col-12">
+                  <div class="s2d-callout sky mb-0">
+                    <i data-lucide="info"></i>
+                    <div><strong>No Recharge Plans Created Yet</strong><br>Click <strong>Create Plan</strong> above to add a Validity-Based or Pay-Per-Minute catalog plan, or recharge students directly from the <strong>Students</strong> tab.</div>
+                  </div>
+                </div>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+
       </main>
+    </div>
+  </div>
+
+  <!-- Bulk Recharge Modal -->
+  <div id="bulkRechargeModal" class="bulk-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="bulkModalTitle" hidden>
+    <div class="bulk-modal-dialog">
+      <div class="d-flex align-items-center justify-content-between px-4 py-3 border-bottom border-s2d">
+        <div>
+          <h3 class="mb-0 fw-semibold text-heading" id="bulkModalTitle" style="font-size:1rem;">Bulk Recharge Students</h3>
+          <div class="text-secondary-s2d" style="font-size:0.8rem;" id="bulkModalSubtitle">0 students selected</div>
+        </div>
+        <button type="button" id="closeBulkModalBtn" class="btn-s2d btn-s2d-ghost btn-icon-s2d" aria-label="Close">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <form method="post" id="bulkRechargeForm" class="p-4">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="bulk_allocate">
+        <input type="hidden" name="batch_token" value="{{ batch_token }}">
+        <div id="bulkStudentIdsContainer"></div>
+
+        <div id="bulkInactiveWarning" class="s2d-callout sky mb-3 py-2" hidden>
+          <i data-lucide="info"></i>
+          <div id="bulkInactiveText"></div>
+        </div>
+
+        <div class="row g-3">
+          <div class="col-12 s2d-field mb-0">
+            <label class="s2d-label" for="bulkPlanType">Plan Type <span class="req-star">*</span></label>
+            <select id="bulkPlanType" name="plan_type" class="s2d-select" required>
+              <option value="pay_per_minute">Pay-Per-Minute (₹1 = 1 Min)</option>
+              <option value="validity">Validity-Based (Extend Days)</option>
+            </select>
+          </div>
+          <div class="col-12 s2d-field mb-0" id="bulkCatalogPlanWrap">
+            <label class="s2d-label" for="bulkCatalogPlan">Catalog Plan (Optional)</label>
+            <select id="bulkCatalogPlan" name="plan" class="s2d-select">
+              <option value="">Custom amount / days below</option>
+            </select>
+          </div>
+          <div class="col-12 s2d-field mb-0" id="bulkAmountWrap">
+            <label class="s2d-label" for="bulkAmount">Amount per Student (₹) <span class="req-star">*</span></label>
+            <input id="bulkAmount" type="number" min="0.01" step="0.01" name="amount" class="s2d-input" placeholder="e.g. 100">
+          </div>
+          <div class="col-12 s2d-field mb-0" id="bulkDaysWrap" hidden>
+            <label class="s2d-label" for="bulkDays">Validity (Days)</label>
+            <input id="bulkDays" type="number" min="1" max="365" name="validity_days" class="s2d-input" placeholder="Leave blank for school default">
+          </div>
+          <div class="col-12 s2d-field mb-0">
+            <label class="s2d-label" for="bulkNote">Note / Reference (Optional)</label>
+            <input id="bulkNote" type="text" name="note" maxlength="100" class="s2d-input" placeholder="e.g. Monthly hostel recharge">
+          </div>
+        </div>
+
+        <div class="mt-3 p-3 rounded-2" style="background:#f8fafc;border:1px solid #e2e8f0;font-size:0.86rem;" id="bulkLiveSummary"></div>
+
+        <div class="d-flex justify-content-end gap-2 mt-4">
+          <button type="button" id="cancelBulkModalBtn" class="btn-s2d btn-s2d-secondary">Cancel</button>
+          <button type="submit" id="submitBulkBtn" class="btn-s2d btn-s2d-primary">
+            <i data-lucide="zap"></i>
+            <span id="submitBulkLabel">Confirm Recharge</span>
+          </button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -194,5 +450,190 @@
   <script src="{% static 'js/charts.js' %}"></script>
   <script src="{% static 'js/animations.js' %}"></script>
   <script src="{% static 'js/app.js' %}"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', function() {
+      const ACTIVE_PLANS = {{ active_plans_json|safe }};
+      const selectAll = document.getElementById('selectAllStudents');
+      const checkboxes = Array.from(document.querySelectorAll('.student-select-cb'));
+      const actionBar = document.getElementById('bulkActionBar');
+      const selectedCountEl = document.getElementById('bulkSelectedCount');
+      const openModalBtn = document.getElementById('openBulkModalBtn');
+      const openModalLabel = document.getElementById('openBulkModalLabel');
+      const clearBtn = document.getElementById('bulkClearBtn');
+
+      const modal = document.getElementById('bulkRechargeModal');
+      const closeModalBtn = document.getElementById('closeBulkModalBtn');
+      const cancelModalBtn = document.getElementById('cancelBulkModalBtn');
+      const form = document.getElementById('bulkRechargeForm');
+      const idsContainer = document.getElementById('bulkStudentIdsContainer');
+      const modalSubtitle = document.getElementById('bulkModalSubtitle');
+      const inactiveWarning = document.getElementById('bulkInactiveWarning');
+      const inactiveText = document.getElementById('bulkInactiveText');
+      const planTypeSel = document.getElementById('bulkPlanType');
+      const catalogPlanWrap = document.getElementById('bulkCatalogPlanWrap');
+      const catalogPlanSel = document.getElementById('bulkCatalogPlan');
+      const amountWrap = document.getElementById('bulkAmountWrap');
+      const amountInput = document.getElementById('bulkAmount');
+      const daysWrap = document.getElementById('bulkDaysWrap');
+      const daysInput = document.getElementById('bulkDays');
+      const liveSummary = document.getElementById('bulkLiveSummary');
+      const submitBtn = document.getElementById('submitBulkBtn');
+      const submitLabel = document.getElementById('submitBulkLabel');
+
+      function getSelected() {
+        return checkboxes.filter(cb => cb.checked);
+      }
+
+      function updateSelectionUI() {
+        const selected = getSelected();
+        const count = selected.length;
+        checkboxes.forEach(cb => {
+          cb.closest('tr')?.classList.toggle('student-row-selected', cb.checked);
+        });
+        if (selectAll) {
+          selectAll.checked = count > 0 && count === checkboxes.length;
+          selectAll.indeterminate = count > 0 && count < checkboxes.length;
+        }
+        if (count === 0) {
+          actionBar.hidden = true;
+          return;
+        }
+        actionBar.hidden = false;
+        selectedCountEl.textContent = `${count} student${count !== 1 ? 's' : ''} selected`;
+        openModalLabel.textContent = `Recharge Selected (${count})`;
+      }
+
+      function rebuildCatalogPlans(selectedType, schoolCodes) {
+        const matching = ACTIVE_PLANS.filter(p =>
+          p.plan_type === selectedType && (!p.school_code || schoolCodes.size === 1 && schoolCodes.has(p.school_code))
+        );
+        catalogPlanSel.innerHTML = '<option value="">Custom amount / days below</option>';
+        matching.forEach(p => {
+          const opt = document.createElement('option');
+          opt.value = p.code;
+          opt.dataset.price = p.price;
+          opt.dataset.validityDays = p.validity_days || '';
+          opt.textContent = selectedType === 'pay_per_minute'
+            ? `${p.name} (₹${p.price})`
+            : `${p.name} (${p.validity_days || 'Default'} days)`;
+          catalogPlanSel.appendChild(opt);
+        });
+        catalogPlanWrap.hidden = matching.length === 0;
+      }
+
+      function updateModalFields() {
+        const selected = getSelected();
+        const chosenType = planTypeSel.value;
+        const chosenPlan = catalogPlanSel.selectedOptions[0];
+        const usingCatalog = Boolean(catalogPlanSel.value);
+
+        const showAmount = !usingCatalog && chosenType === 'pay_per_minute';
+        const showDays = !usingCatalog && chosenType === 'validity';
+        amountWrap.hidden = !showAmount;
+        daysWrap.hidden = !showDays;
+        amountInput.required = showAmount;
+        amountInput.disabled = !showAmount;
+        daysInput.disabled = !showDays;
+
+        const eligible = selected.filter(cb => cb.dataset.status === 'Active');
+        const skippedCount = selected.length - eligible.length;
+
+        if (chosenType === 'pay_per_minute') {
+          const unitPrice = usingCatalog ? Number(chosenPlan.dataset.price || 0) : Number(amountInput.value || 0);
+          const total = eligible.length * unitPrice;
+          liveSummary.innerHTML = unitPrice > 0
+            ? `<strong>${eligible.length}</strong> eligible student${eligible.length !== 1 ? 's' : ''} × <strong>₹${unitPrice.toFixed(2)}</strong> = <strong>₹${total.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</strong> total`
+              + (skippedCount ? `<div class="text-secondary-s2d mt-1">${skippedCount} inactive/suspended student${skippedCount !== 1 ? 's' : ''} will be skipped.</div>` : '')
+            : `Enter an amount per student to preview the total for <strong>${eligible.length}</strong> eligible student${eligible.length !== 1 ? 's' : ''}.`;
+        } else {
+          const daysLabel = usingCatalog
+            ? `${chosenPlan.dataset.validityDays || 'School default'} days`
+            : (daysInput.value ? `${daysInput.value} days` : 'school default days');
+          liveSummary.innerHTML = `Extend validity by <strong>+${daysLabel}</strong> for <strong>${eligible.length}</strong> eligible student${eligible.length !== 1 ? 's' : ''} (complimentary).`
+            + (skippedCount ? `<div class="text-secondary-s2d mt-1">${skippedCount} inactive/suspended student${skippedCount !== 1 ? 's' : ''} will be skipped.</div>` : '');
+        }
+        submitLabel.textContent = `Confirm Recharge (${eligible.length} Student${eligible.length !== 1 ? 's' : ''})`;
+        submitBtn.disabled = eligible.length === 0;
+      }
+
+      function openModal() {
+        const selected = getSelected();
+        if (!selected.length) return;
+        const schools = new Set(selected.map(cb => cb.dataset.schoolCode));
+        const ppmCount = selected.filter(cb => cb.dataset.planType === 'pay_per_minute').length;
+        const valCount = selected.filter(cb => cb.dataset.planType === 'validity').length;
+        const inactiveCount = selected.filter(cb => cb.dataset.status !== 'Active').length;
+
+        idsContainer.innerHTML = '';
+        selected.forEach(cb => {
+          const inp = document.createElement('input');
+          inp.type = 'hidden';
+          inp.name = 'student_ids';
+          inp.value = cb.value;
+          idsContainer.appendChild(inp);
+        });
+
+        modalSubtitle.textContent = `${selected.length} student${selected.length !== 1 ? 's' : ''} selected across ${schools.size} school${schools.size !== 1 ? 's' : ''}`;
+        if (inactiveCount > 0) {
+          inactiveWarning.hidden = false;
+          inactiveText.textContent = `${inactiveCount} selected student${inactiveCount !== 1 ? 's are' : ' is'} Inactive or Suspended and will be skipped automatically.`;
+        } else {
+          inactiveWarning.hidden = true;
+        }
+
+        planTypeSel.value = ppmCount >= valCount ? 'pay_per_minute' : 'validity';
+        rebuildCatalogPlans(planTypeSel.value, schools);
+        amountInput.value = '';
+        daysInput.value = '';
+        updateModalFields();
+        modal.hidden = false;
+        if (window.lucide) lucide.createIcons();
+      }
+
+      function closeModal() {
+        modal.hidden = true;
+      }
+
+      selectAll?.addEventListener('change', function() {
+        checkboxes.forEach(cb => { cb.checked = selectAll.checked; });
+        updateSelectionUI();
+      });
+
+      checkboxes.forEach(cb => {
+        cb.addEventListener('change', updateSelectionUI);
+      });
+
+      clearBtn?.addEventListener('click', function() {
+        checkboxes.forEach(cb => { cb.checked = false; });
+        updateSelectionUI();
+      });
+
+      openModalBtn?.addEventListener('click', openModal);
+      closeModalBtn?.addEventListener('click', closeModal);
+      cancelModalBtn?.addEventListener('click', closeModal);
+      modal?.addEventListener('click', function(e) {
+        if (e.target === modal) closeModal();
+      });
+      document.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape' && !modal.hidden) closeModal();
+      });
+
+      planTypeSel?.addEventListener('change', function() {
+        const schools = new Set(getSelected().map(cb => cb.dataset.schoolCode));
+        rebuildCatalogPlans(planTypeSel.value, schools);
+        updateModalFields();
+      });
+      catalogPlanSel?.addEventListener('change', updateModalFields);
+      amountInput?.addEventListener('input', updateModalFields);
+      daysInput?.addEventListener('input', updateModalFields);
+
+      form?.addEventListener('submit', function() {
+        submitBtn.disabled = true;
+        submitLabel.textContent = 'Processing...';
+      });
+
+      updateSelectionUI();
+    });
+  </script>
 </body>
 </html>

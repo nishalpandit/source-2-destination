@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from decimal import Decimal
 from io import BytesIO
 import uuid
 
@@ -10,7 +11,7 @@ from django.utils import timezone
 from openpyxl import Workbook
 
 from .models import (
-    AcademicClass, CallRecord, CampusSubscription, ClassSection, FinancialTransaction, Franchise,
+    AcademicClass, CallRecord, ClassSection, FinancialTransaction, Franchise,
     FranchiseRechargeRequest, Guardian, HostelWarden, KioskDevice, RechargePlan, School, SchoolAdminProfile,
     Student, StudentRecharge, SystemAuditLog, ValidityExtensionLog,
 )
@@ -120,16 +121,6 @@ class ReleaseAccessTests(TestCase):
             self.school.refresh_from_db()
             self.assertEqual(self.school.daily_duration_cap, 10)
 
-    def test_creating_a_subscription_does_not_fabricate_a_payment(self):
-        self.client.force_login(self.hq)
-        response = self.client.post('/super-admin/subscriptions/create.html', {
-            'school': self.school.code, 'planName': 'Enterprise Boarding Annual',
-            'studentSeats': '100', 'deviceSeats': '10', 'expiryDate': '2027-08-15',
-        })
-        self.assertEqual(response.status_code, 302)
-        self.assertTrue(CampusSubscription.objects.filter(school=self.school).exists())
-        self.assertFalse(FinancialTransaction.objects.filter(school=self.school).exists())
-
     def test_bulk_extension_requires_one_school_and_preserves_suspension(self):
         self.student.code_status = 'Suspended'
         self.student.save(update_fields=['code_status'])
@@ -178,38 +169,6 @@ class ReleaseAccessTests(TestCase):
             **data, 'commission_rate': '12.50', 'password': 'Compass!River-Ledge37',
         }).status_code, 302)
         self.assertEqual(Franchise.objects.get(code=data['code']).user.username, data['username'])
-
-    def test_subscription_edit_and_renew_target_the_selected_contract(self):
-        self.client.force_login(self.hq)
-        route = '/super-admin/subscriptions/create.html'
-        data = {'school': self.school.code, 'planName': 'Campus Growth Annual', 'expiryDate': '2026-02-31'}
-        response = self.client.post(route, data)
-        self.assertEqual(response.status_code, 400)
-        self.assertIn('expiryDate', response.context['form'].errors)
-        self.assertFalse(CampusSubscription.objects.exists())
-
-        base = date(timezone.localdate().year + 2, 3, 1)
-        self.assertEqual(self.client.post(route, {**data, 'expiryDate': base.isoformat()}).status_code, 302)
-        subscription = CampusSubscription.objects.get()
-        edit_url = f'{route}?id={subscription.subscription_id}'
-        self.assertContains(self.client.get(edit_url), 'Edit School Subscription')
-        self.assertEqual(self.client.post(edit_url, {
-            **data, 'expiryDate': base.isoformat(), 'studentSeats': 90,
-        }).status_code, 302)
-        subscription.refresh_from_db()
-        self.assertEqual(subscription.student_seats, 90)
-        other_contract = CampusSubscription.objects.create(
-            school=self.school, subscription_id='OTHER-CONTRACT', expiry_date=base,
-        )
-        renewal = '/super-admin/subscriptions/renew/'
-        self.assertEqual(self.client.post(renewal, {'subscription_id': subscription.subscription_id, 'years': 'abc'}).status_code, 400)
-        response = self.client.post(renewal, {'subscription_id': subscription.subscription_id, 'years': 1})
-        self.assertEqual(response.status_code, 200)
-        subscription.refresh_from_db()
-        other_contract.refresh_from_db()
-        self.assertEqual(subscription.expiry_date, base.replace(year=base.year + 1))
-        self.assertEqual(other_contract.expiry_date, base)
-        self.assertEqual(CampusSubscription.objects.count(), 2)
 
     def test_receipts_and_franchise_sections_use_the_requested_scoped_record(self):
         self.client.force_login(self.hq)
@@ -346,6 +305,77 @@ class ReleaseAccessTests(TestCase):
         self.assertEqual(self.client.get('/super-admin/dashboard.html').context['total_revenue'], '42.75')
         self.assertContains(self.client.get('/super-admin/payments/overview.html'), '₹42.75')
 
+    def test_bulk_student_recharge_filters_mixed_types_and_prevents_duplicates(self):
+        self.school.billing_plan_type = 'pay_per_minute'
+        self.school.save(update_fields=['billing_plan_type'])
+        self.other.billing_plan_type = 'validity'
+        self.other.save(update_fields=['billing_plan_type'])
+
+        second = Student.objects.create(
+            code='ST-BULK-2', calling_code='9102', school=self.school, name='Second Student', status='Active',
+        )
+        suspended = Student.objects.create(
+            code='ST-BULK-3', calling_code='9103', school=self.school, name='Suspended Student', status='Suspended',
+        )
+
+        self.client.force_login(self.hq)
+        page = '/super-admin/recharges/overview.html'
+
+        # Filter by school
+        filtered = self.client.get(f'{page}?school={self.school.code}&q=Second')
+        self.assertEqual(filtered.status_code, 200)
+        self.assertContains(filtered, 'Second Student')
+        self.assertNotContains(filtered, 'Foreign student')
+
+        # Empty selection rejected gracefully
+        empty_resp = self.client.post(page, {'action': 'bulk_allocate', 'plan_type': 'pay_per_minute', 'amount': '50'}, follow=True)
+        self.assertContains(empty_resp, 'Select at least one student to recharge.')
+
+        # Mixed selection: 2 eligible PPM + 1 suspended + 1 previously-validity student (switches cleanly!)
+        initial_wallet = self.student.wallet_balance
+        foreign_wallet = self.foreign.wallet_balance
+        payload = {
+            'action': 'bulk_allocate',
+            'plan_type': 'pay_per_minute',
+            'amount': '100',
+            'batch_token': 'batch-test-ppm-1',
+            'note': 'Monthly credit',
+            'student_ids': [self.student.code, second.code, suspended.code, self.foreign.code],
+        }
+        resp = self.client.post(page, payload, follow=True)
+        self.assertContains(resp, 'Recharged 3 students (₹300.00 total).')
+        self.assertContains(resp, 'Skipped 1')
+        self.student.refresh_from_db()
+        second.refresh_from_db()
+        suspended.refresh_from_db()
+        self.foreign.refresh_from_db()
+        self.assertEqual(self.student.wallet_balance, initial_wallet + Decimal('100.00'))
+        self.assertEqual(second.wallet_balance, Decimal('100.00'))
+        self.assertEqual(suspended.wallet_balance, Decimal('0.00'))
+        self.assertEqual(self.foreign.wallet_balance, foreign_wallet + Decimal('100.00'))
+        self.assertEqual(self.foreign.billing_plan_type, 'pay_per_minute')
+        self.assertTrue(SystemAuditLog.objects.filter(target_id='batch-test-ppm-1').exists())
+
+        # Duplicate batch_token must not double-credit
+        dup_resp = self.client.post(page, payload, follow=True)
+        self.assertContains(dup_resp, 'already processed')
+        self.student.refresh_from_db()
+        self.assertEqual(self.student.wallet_balance, initial_wallet + Decimal('100.00'))
+
+        # Bulk validity extension switches student back to validity without mismatch error
+        old_expiry = self.foreign.validity_expiry
+        val_resp = self.client.post(page, {
+            'action': 'bulk_allocate',
+            'plan_type': 'validity',
+            'validity_days': '15',
+            'batch_token': 'batch-test-val-1',
+            'student_ids': [self.foreign.code],
+        }, follow=True)
+        self.assertContains(val_resp, 'Recharged 1 student.')
+        self.foreign.refresh_from_db()
+        self.assertEqual(self.foreign.billing_plan_type, 'validity')
+        self.assertGreater(self.foreign.validity_expiry, old_expiry)
+
     def test_school_and_franchise_onboarding_require_explicit_strong_passwords(self):
         self.client.force_login(self.hq)
         school_path = '/super-admin/schools/add.html'
@@ -370,24 +400,24 @@ class ReleaseAccessTests(TestCase):
         route = '/super-admin/settings/roles.html'
         self.assertContains(self.client.get(route), 'Role &amp; Permission Management')
         result = self.client.post(route, {'action': 'save', 'name': 'Finance', 'members': [staff.pk],
-                                          'permissions': ['view_campussubscription']})
+                                          'permissions': ['view_rechargeplan']})
         self.assertEqual(result.status_code, 302)
         group = Group.objects.get(name='HQ: Finance')
         self.assertTrue(staff.groups.filter(pk=group.pk).exists())
         delegated = Client()
         delegated.force_login(staff)
         self.assertContains(delegated.get('/super-admin/dashboard.html'), 'Assigned Modules')
-        self.assertEqual(delegated.get('/super-admin/subscriptions/overview.html').status_code, 200)
-        self.assertEqual(delegated.post('/super-admin/subscriptions/create.html').status_code, 403)
+        self.assertEqual(delegated.get('/super-admin/recharges/overview.html').status_code, 200)
+        self.assertEqual(delegated.post('/super-admin/recharges/create-plan.html').status_code, 403)
         self.assertEqual(delegated.get('/super-admin/devices/list.html').status_code, 403)
         self.assertEqual(delegated.get(route).status_code, 403)
         self.assertEqual(delegated.get('/admin/').status_code, 403)
         self.assertEqual(delegated.get(f'/api/school/{self.school.code}/call-data/').status_code, 403)
-        update = {'action': 'save', 'name': 'Finance', 'members': [staff.pk], 'permissions': ['change_campussubscription']}
+        update = {'action': 'save', 'name': 'Finance', 'members': [staff.pk], 'permissions': ['change_rechargeplan']}
         self.assertEqual(self.client.post(f'{route}?id={group.pk}', update).status_code, 302)
-        self.assertEqual(delegated.get('/super-admin/subscriptions/create.html').status_code, 200)
+        self.assertEqual(delegated.get('/super-admin/recharges/create-plan.html').status_code, 200)
         self.assertEqual(self.client.post(f'{route}?id={group.pk}', {'action': 'delete'}).status_code, 302)
-        self.assertEqual(delegated.get('/super-admin/subscriptions/overview.html').status_code, 403)
+        self.assertEqual(delegated.get('/super-admin/recharges/overview.html').status_code, 403)
         self.assertEqual(SystemAuditLog.objects.filter(target_domain='Headquarters Roles').count(), 3)
 
     def test_franchise_student_report_screen_and_export_share_filtered_totals(self):

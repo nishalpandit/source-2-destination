@@ -35,7 +35,7 @@ from .calling_services import (
 from .validity_actions import extend_student_validity
 from .access import active_franchise, scoped_record
 from .student_import import student_import_page
-from .student_codes import CallingCodeUnavailable, create_student_with_code
+from .student_codes import CallingCodeUnavailable, SchoolCapacityReached, create_student_with_code
 from .recharge_requests import submit_request
 from .input_validation import invalid_form, read_date, read_decimal, read_integer
 from .portal_credentials import validate_portal_password
@@ -144,11 +144,8 @@ def schools_list(request):
             "adminName": s.admin_name,
             "adminEmail": s.admin_email,
             "students": Student.objects.filter(school=s).count() or s.enrolled_students,
-            "studentSeats": s.student_seats,
             "activeStudents": Student.objects.filter(school=s, status='Active').count() or s.active_students,
             "callingMinutes": s.call_records.aggregate(m=Sum('minutes_deducted'))['m'] or 0,
-            "subscriptionPlan": s.subscription_plan,
-            "subscriptionStatus": s.subscription_status,
             "status": s.status
         }
         for s in schools_qs
@@ -182,7 +179,6 @@ def school_add(request):
             code = f"{code}-{School.objects.count() + 1}"
 
         try:
-            seats = read_integer(request.POST.get('students') or request.POST.get('student_seats') or 400, 'Student seats', 1)
             daily_cap = read_integer(request.POST.get('daily_duration_cap') or 15, 'Daily duration cap', 1)
             hostel_blocks_count = read_integer(request.POST.get('hostel_blocks_count') or 3, 'Hostel blocks')
         except ValidationError as exc:
@@ -227,13 +223,9 @@ def school_add(request):
                     daily_duration_cap=daily_cap,
                     allowed_calling_days=request.POST.get('allowed_calling_days', 'All 7 Days'),
                     emergency_calling_allowed=True,
-                    subscription_plan=request.POST.get('subscription_plan', 'Campus Growth Annual'),
-                    billing_cycle=request.POST.get('billing_cycle', 'Annually'),
-                    student_seats=seats,
-                    enrolled_students=seats,
-                    active_students=seats,
+                    enrolled_students=0,
+                    active_students=0,
                     status='Active',
-                    subscription_status="Active"
                 )
 
                 admin_user = User.objects.create_user(
@@ -346,13 +338,6 @@ def school_edit(request):
             school.emergency_calling_allowed = request.POST.get('emergency_calling_allowed') in ['true', 'True', '1', 'on']
         if request.POST.get('kiosk_group_tag'):
             school.kiosk_group_tag = request.POST.get('kiosk_group_tag').strip()
-        if request.POST.get('students') or request.POST.get('student_seats'):
-            try:
-                seats = int(request.POST.get('students') or request.POST.get('student_seats'))
-                school.student_seats = seats
-                school.enrolled_students = seats
-            except (ValueError, TypeError):
-                pass
 
         school.save()
         return redirect(f"/franchise/schools/details.html?id={school.code}")
@@ -513,7 +498,7 @@ def student_add(request):
             )
         except ValidationError as exc:
             return invalid_form(exc)
-        except CallingCodeUnavailable as exc:
+        except (CallingCodeUnavailable, SchoolCapacityReached) as exc:
             return HttpResponse(str(exc), status=409)
         return redirect('/franchise/students/list.html')
 
@@ -640,6 +625,7 @@ def calling_duration(request):
     form = SchoolCallingPolicyForm(
         request.POST if request.method == 'POST' else None,
         instance=school, ceiling=global_rule.hard_max_call_duration,
+        daily_ceiling=global_rule.max_daily_student_cap, enforce_ceiling=True,
     ) if school else None
     if request.method == 'POST' and form.is_valid():
         form.save()
@@ -741,14 +727,24 @@ def recharges_overview(request):
         for r in recharges_qs
     ]
 
+    credit_requests_qs = FranchiseRechargeRequest.objects.filter(franchise=franchise).select_related('school', 'student', 'plan').order_by('-created_at')
+    credit_requests = list(credit_requests_qs[:50])
+    request_students = Student.objects.filter(school__franchise=franchise, status='Active').select_related('school').order_by('school__name', 'name')
+    pending_requests_count = credit_requests_qs.filter(status='Pending').count()
+    approved_recharges_count = recharges_qs.filter(status='Successful').count()
+    total_recharge_amount = float(recharges_qs.filter(status='Successful').aggregate(total=Sum('amount'))['total'] or 0.0)
+
     context = {
         "franchise": franchise,
         "recharges": recharges_qs,
         "recharges_json": json.dumps(recharges_data),
         "request_id": uuid.uuid4(),
         "request_plans": plans.order_by('name'),
-        "credit_requests": FranchiseRechargeRequest.objects.filter(franchise=franchise)
-            .select_related('school', 'student', 'plan').order_by('-created_at')[:50],
+        "request_students": request_students,
+        "credit_requests": credit_requests,
+        "pending_requests_count": pending_requests_count,
+        "approved_recharges_count": approved_recharges_count,
+        "total_recharge_amount": f"₹{total_recharge_amount:,.2f}",
     }
     return render(request, 'franchise/recharges/index.html', context)
 
@@ -976,7 +972,7 @@ def reports_overview(request):
     total_minutes = 0
 
     for s in schools_qs:
-        s_students = Student.objects.filter(school=s).count() or s.enrolled_students or s.student_seats or 0
+        s_students = Student.objects.filter(school=s).count() or s.enrolled_students or 0
         s_active = Student.objects.filter(school=s, status='Active').count() or s.active_students or 0
         s_minutes = s.call_records.aggregate(m=Sum('minutes_deducted'))['m'] or 0
         total_minutes += s_minutes
@@ -993,11 +989,8 @@ def reports_overview(request):
             "adminName": s.admin_name,
             "adminEmail": s.admin_email,
             "students": s_students,
-            "studentSeats": s.student_seats,
             "activeStudents": s_active,
             "callingMinutes": s_minutes,
-            "subscriptionPlan": s.subscription_plan,
-            "subscriptionStatus": s.subscription_status,
             "status": s.status
         })
 
@@ -1050,10 +1043,10 @@ def export_reports_csv(request):
     response['Content-Disposition'] = f'attachment; filename="{franchise.code}_territory_report.csv"'
 
     writer = csv.writer(response)
-    writer.writerow(['School Code', 'School Name', 'Location', 'Principal', 'Admin Email', 'Enrolled Students', 'Active Students', 'Calling Minutes', 'Plan', 'Status'])
+    writer.writerow(['School Code', 'School Name', 'Location', 'Principal', 'Admin Email', 'Enrolled Students', 'Active Students', 'Calling Minutes', 'Status'])
 
     for s in schools:
-        s_students = Student.objects.filter(school=s).count() or s.enrolled_students or s.student_seats or 0
+        s_students = Student.objects.filter(school=s).count() or s.enrolled_students or 0
         s_active = Student.objects.filter(school=s, status='Active').count() or s.active_students or 0
         s_minutes = s.call_records.aggregate(m=Sum('minutes_deducted'))['m'] or 0
         writer.writerow([
@@ -1065,7 +1058,6 @@ def export_reports_csv(request):
             s_students,
             s_active,
             s_minutes,
-            s.subscription_plan,
             s.status
         ])
     return response
