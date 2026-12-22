@@ -58,7 +58,6 @@ urlpatterns = [
     path('super-admin/franchises/add.html', admin_views.franchise_add, name='super_admin_franchise_add'),
     path('super-admin/franchises/edit.html', admin_views.franchise_edit, name='super_admin_franchise_edit'),
     path('super-admin/franchises/details.html', admin_views.franchise_details, name='super_admin_franchise_details'),
-    path('super-admin/subscriptions/renew/', admin_views.subscription_renew, name='super_admin_subscription_renew'),
 
     # Super Admin Hardware: Android Enterprise Kiosks 
     path('super-admin/devices/', admin_views.devices_list, name='super_admin_devices_list'),
@@ -69,10 +68,7 @@ urlpatterns = [
     path('super-admin/devices/delete/', admin_views.device_delete, name='super_admin_device_delete'),
     path('super-admin/devices/details.html', admin_views.device_details, name='super_admin_device_details'),
 
-    # Super Admin Commercial: Subscriptions & Payments 
-    path('super-admin/subscriptions/', admin_views.subscriptions_overview, name='super_admin_subscriptions_overview'),
-    path('super-admin/subscriptions/overview.html', admin_views.subscriptions_overview, name='super_admin_subscriptions_overview_html'),
-    path('super-admin/subscriptions/create.html', admin_views.subscription_create, name='super_admin_subscription_create'),
+    # Super Admin Commercial: Payments
     path('super-admin/payments/', admin_views.payments_overview, name='super_admin_payments_overview'),
     path('super-admin/payments/overview.html', admin_views.payments_overview, name='super_admin_payments_overview_html'),
     path('super-admin/payments/details.html', admin_views.payment_details, name='super_admin_payment_details'),
@@ -160,15 +156,10 @@ urlpatterns = [
     path('school-admin/student-codes/index.html', school_views.student_codes, name='school_admin_student_codes_html'),
     path('school-admin/student-status/', school_views.student_status, name='school_admin_student_status'),
     path('school-admin/student-status/index.html', school_views.student_status, name='school_admin_student_status_html'),
-    path('school-admin/calling-duration/', school_views.calling_duration, name='school_admin_calling_duration'),
-    path('school-admin/calling-duration/index.html', school_views.calling_duration, name='school_admin_calling_duration_html'),
     path('school-admin/calling-schedules/', school_views.calling_schedules, name='school_admin_calling_schedules'),
     path('school-admin/calling-schedules/index.html', school_views.calling_schedules, name='school_admin_calling_schedules_html'),
     path('school-admin/validity/', school_views.validity_overview, name='school_admin_validity'),
     path('school-admin/validity/index.html', school_views.validity_overview, name='school_admin_validity_html'),
-    path('school-admin/recharges/', school_views.recharges_overview, name='school_admin_recharges'),
-    path('school-admin/recharges/overview.html', school_views.recharges_overview, name='school_admin_recharges_overview_html'),
-    path('school-admin/recharges/student-recharge.html', school_views.student_recharge, name='school_admin_student_recharge_html'),
     path('school-admin/bulk-upload/', school_views.bulk_upload_students, name='school_admin_bulk_upload'),
     path('school-admin/bulk-upload/index.html', school_views.bulk_upload_students, name='school_admin_bulk_upload_html'),
     path('school-admin/bulk-upload/sample.csv', school_views.download_sample_csv, name='school_admin_bulk_upload_sample_csv'),
@@ -218,6 +209,10 @@ urlpatterns = [
     path('api/call/reconcile/', Api_views.call_reconcile, name='api_call_reconcile'),
     path('api/call/terminate/', Api_views.call_terminate, name='api_call_terminate'),
     path('api/school/<str:school_code>/students/sync/', Api_views.student_bulk_sync, name='api_student_bulk_sync'),
+    path('api/payments/plans/', Api_views.payment_plans_list, name='api_payment_plans'),
+    path('api/payments/create-order/', Api_views.payment_create_order, name='api_payment_create_order'),
+    path('api/payments/verify/', Api_views.payment_verify, name='api_payment_verify'),
+    path('api/payments/razorpay/webhook/', Api_views.razorpay_webhook, name='api_razorpay_webhook'),
     path('api/payments/webhook/', Api_views.payment_webhook, name='api_payment_webhook'),
     path('api/student/sos/', Api_views.student_emergency_sos, name='api_student_sos'),
     path('api/school/<str:school_code>/call-data/', Api_views.school_call_data, name='api_school_call_data'),
@@ -240,6 +235,9 @@ urlpatterns = [
     path('api/v1/kiosk/call/connect/', Api_views.call_connect),
     path('api/v1/kiosk/call/reconcile/', Api_views.call_reconcile),
     path('api/v1/kiosk/call/terminate/', Api_views.call_terminate),
+    path('api/v1/kiosk/payments/plans/', Api_views.payment_plans_list),
+    path('api/v1/kiosk/payments/create-order/', Api_views.payment_create_order),
+    path('api/v1/kiosk/payments/verify/', Api_views.payment_verify),
 
     # Fallback Template Router (for auth/, etc.)
     re_path(r'^(?!static/)(?P<path>.+?)/?$', views.render_template_page, name='render_page'),

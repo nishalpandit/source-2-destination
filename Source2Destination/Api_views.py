@@ -8,6 +8,7 @@ import hmac
 import json
 import uuid
 from datetime import timedelta
+from decimal import Decimal, InvalidOperation
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.http import JsonResponse
@@ -18,16 +19,20 @@ from django.db.models import Q, Sum
 
 from .models import (
     School, Student, Guardian, KioskDevice, DeviceAssignment, CallRecord,
-    HostelWarden, RechargePlan, CallingScheduleRule, SchoolAdminProfile
+    HostelWarden, RechargePlan, CallingScheduleRule, SchoolAdminProfile, PaymentOrder
 )
 from .calling_services import (
     CallingDurationEngine, CallingScheduleEngine, CallAuthorizationEngine, CallSessionManager,
-    RechargeService, get_global_duration_rule, validity_deadline
+    RechargeService, effective_billing_type, get_global_duration_rule, validity_deadline
 )
 
 from .access import accessible_schools
+from .payment_gateway import (
+    PaymentGatewayError, create_razorpay_order, settle_payment_order,
+    verify_checkout_signature, verify_webhook_signature,
+)
 from .device_access import device_eligibility, device_enabled, token_digest, token_matches
-from .student_codes import CallingCodeUnavailable, create_student_with_code
+from .student_codes import CallingCodeUnavailable, SchoolCapacityReached, create_student_with_code
 from .input_validation import read_date, read_integer
 from .headquarters_permissions import can_access_headquarters_module
 
@@ -341,7 +346,7 @@ def student_auth(request):
         }, status=403)
 
     school = student.school
-    billing_type = getattr(school, 'billing_plan_type', 'validity') if school else 'validity'
+    billing_type = effective_billing_type(student)
 
     if billing_type == 'validity':
         expiry = validity_deadline(student)
@@ -561,12 +566,12 @@ def student_validity(request, student_code):
     dur_limits = CallingDurationEngine.resolve_limits(student)
     expiry = validity_deadline(student)
     validity_active = expiry is not None and expiry > timezone.now()
-    prepaid = school.billing_plan_type == 'pay_per_minute'
+    prepaid = effective_billing_type(student) == 'pay_per_minute'
     is_usable = dur_limits['remaining_seconds'] > 0 if prepaid else validity_active
-    validity_status = 'Not applicable' if prepaid else ('Active' if validity_active else 'Expired')
+    validity_status = 'Active' if validity_active else ('Expired' if student.validity_expiry else 'Not set')
     days_left = (student.validity_expiry - timezone.localdate(
         timezone=CallingDurationEngine._school_tz(student)
-    )).days if student.validity_expiry and not prepaid else None
+    )).days if student.validity_expiry else None
     calling_allowed = (
         is_usable and student.status == 'Active' and student.code_status == 'Active'
         and dur_limits['effective_call_seconds'] > 0
@@ -575,8 +580,8 @@ def student_validity(request, student_code):
     )
 
     plans = RechargePlan.objects.filter(
-        Q(school=school) | Q(school__isnull=True), status='Active', plan_type=school.billing_plan_type,
-    ).order_by('price')
+        Q(school=school) | Q(school__isnull=True), status='Active',
+    ).order_by('plan_type', 'price')
     recharge_plans = [
         {
             "plan_code": p.code,
@@ -584,8 +589,8 @@ def student_validity(request, student_code):
             "name": p.name,
             "price": float(p.price),
             "validity_days": p.validity_days,
-            "minutes": round(float(p.price / school.rate_per_minute), 2) if prepaid else 0,
-            "auto_cutoff_minutes": None if prepaid else 5,
+            "minutes": round(float(p.price / school.rate_per_minute), 2) if p.plan_type == 'pay_per_minute' else 0,
+            "auto_cutoff_minutes": None if p.plan_type == 'pay_per_minute' else 5,
             "badge": p.badge_text or ""
         }
         for p in plans
@@ -850,7 +855,7 @@ def student_contacts(request, student_code):
     dur_limits = CallingDurationEngine.resolve_limits(student)
     daily_minutes_left = dur_limits['daily_remaining']
     expiry = validity_deadline(student)
-    pay_per_minute = student.school.billing_plan_type == 'pay_per_minute'
+    pay_per_minute = effective_billing_type(student) == 'pay_per_minute'
     validity_status = ('Not applicable' if pay_per_minute else
                        'Active' if expiry and expiry > timezone.now() else 'Expired')
     validity_days_left = (student.validity_expiry - timezone.localdate(
@@ -1193,7 +1198,7 @@ def student_bulk_sync(request, school_code):
                         validity_expiry=timezone.localdate() + timedelta(days=90),
                         **fields,
                     )
-                except CallingCodeUnavailable as exc:
+                except (CallingCodeUnavailable, SchoolCapacityReached) as exc:
                     errors.append(f"Row {idx}: {exc}")
                     continue
                 except IntegrityError:
@@ -1263,6 +1268,297 @@ def payment_webhook(request):
         "wallet_balance": float(student.wallet_balance),
         "validity_expiry": student.validity_expiry.isoformat() if student.validity_expiry else None,
     })
+
+
+def _payment_caller_authorized(request, student):
+    """
+    Allow either:
+      1. Valid student kiosk Bearer session + X-Device-Token for this student, OR
+      2. Authenticated portal user whose accessible_schools includes student.school.
+    Returns (allowed: bool, status_code: int, error_code: str).
+    """
+    if _student_session_valid(request, student):
+        return True, 200, ''
+    user = getattr(request, 'user', None)
+    if user and user.is_authenticated and user.is_active:
+        if user.is_staff and not user.is_superuser and not can_access_headquarters_module(user, 'recharges', True):
+            return False, 403, 'FORBIDDEN'
+        if accessible_schools(user).filter(pk=student.school_id).exists():
+            return True, 200, ''
+        return False, 403, 'FORBIDDEN'
+    return False, 401, 'UNAUTHORIZED'
+
+
+def payment_plans_list(request):
+    """List active recharge plans eligible for a student (for Android & web checkout)."""
+    if request.method != 'GET':
+        return JsonResponse({'error': 'METHOD_NOT_ALLOWED', 'message': 'GET required.'}, status=405)
+
+    student_code = str(request.GET.get('student_code') or request.GET.get('student_id') or '').strip()
+    if not student_code:
+        return JsonResponse({'error': 'STUDENT_REQUIRED', 'message': 'student_code query parameter is required.'}, status=400)
+
+    student = Student.objects.filter(
+        Q(code=student_code) | Q(calling_code=student_code)
+    ).select_related('school').first()
+    if not student:
+        return JsonResponse({'error': 'STUDENT_NOT_FOUND', 'message': f"Student '{student_code}' not found."}, status=404)
+
+    allowed, status_code, error_code = _payment_caller_authorized(request, student)
+    if not allowed:
+        return JsonResponse({'error': error_code, 'message': 'Authentication required for this student.'}, status=status_code)
+
+    school = student.school
+    plan_type = str(request.GET.get('plan_type') or '').strip()
+    plans_qs = RechargePlan.objects.filter(
+        Q(school=school) | Q(school__isnull=True), status='Active',
+    ).order_by('plan_type', 'price')
+    if plan_type in ('validity', 'pay_per_minute'):
+        plans_qs = plans_qs.filter(plan_type=plan_type)
+
+    rate = float(school.rate_per_minute or 1)
+    plans_data = [
+        {
+            'plan_code': p.code,
+            'plan_type': p.plan_type,
+            'name': p.name,
+            'price': float(p.price),
+            'currency': 'INR',
+            'validity_days': p.validity_days,
+            'minutes': round(float(p.price) / rate, 2) if p.plan_type == 'pay_per_minute' and rate > 0 else 0,
+            'auto_cutoff_minutes': None if p.plan_type == 'pay_per_minute' else 5,
+            'badge': p.badge_text or '',
+        }
+        for p in plans_qs
+    ]
+    return JsonResponse({
+        'student_code': student.code,
+        'school': school.code,
+        'rate_per_minute': rate,
+        'plans': plans_data,
+    }, status=200)
+
+
+@csrf_exempt
+def payment_create_order(request):
+    """Create a server-verified Razorpay / UPI order for a student recharge."""
+    if request.method != 'POST':
+        return JsonResponse({'error': 'METHOD_NOT_ALLOWED', 'message': 'POST required.'}, status=405)
+
+    data = _parse_request_data(request)
+    student_code = str(data.get('student_code') or data.get('student_id') or '').strip()
+    if not student_code:
+        return JsonResponse({'error': 'STUDENT_REQUIRED', 'message': 'student_code is required.'}, status=400)
+
+    student = Student.objects.filter(
+        Q(code=student_code) | Q(calling_code=student_code)
+    ).select_related('school').first()
+    if not student:
+        return JsonResponse({'error': 'STUDENT_NOT_FOUND', 'message': f"Student '{student_code}' not found."}, status=404)
+
+    allowed, status_code, error_code = _payment_caller_authorized(request, student)
+    if not allowed:
+        return JsonResponse({'error': error_code, 'message': 'Authentication required for this student.'}, status=status_code)
+
+    if student.status != 'Active' or student.school.status != 'Active':
+        return JsonResponse({'error': 'ACCOUNT_INACTIVE', 'message': 'Student or school account is inactive.'}, status=403)
+
+    plan_code = str(data.get('plan_code') or '').strip()
+    plan = None
+    validity_days = None
+    if plan_code:
+        plan = RechargePlan.objects.filter(code=plan_code, status='Active').filter(
+            Q(school=student.school) | Q(school__isnull=True)
+        ).first()
+        if not plan:
+            return JsonResponse({'error': 'PLAN_NOT_FOUND', 'message': 'Selected recharge plan is unavailable.'}, status=404)
+        plan_type = plan.plan_type
+        plan_name = plan.name
+        amount = plan.price
+        validity_days = plan.validity_days if plan_type == 'validity' else None
+    else:
+        plan_type = str(data.get('plan_type') or 'pay_per_minute').strip()
+        if plan_type != 'pay_per_minute':
+            return JsonResponse({
+                'error': 'PLAN_REQUIRED',
+                'message': 'plan_code is required for validity-based online payments.',
+            }, status=400)
+        raw_amount = data.get('amount')
+        try:
+            amount = Decimal(str(raw_amount))
+            if not amount.is_finite() or amount < Decimal('1.00') or amount > Decimal('99999.00') or amount != amount.quantize(Decimal('0.01')):
+                raise ValueError
+        except (InvalidOperation, ValueError, TypeError):
+            return JsonResponse({
+                'error': 'INVALID_AMOUNT',
+                'message': 'Enter a valid amount between ₹1.00 and ₹99,999.00.',
+            }, status=400)
+        plan_name = f'Pay-Per-Minute Top-Up (₹{amount:.2f})'
+
+    order_ref = f"ORD-{uuid.uuid4().hex[:16].upper()}"
+    notes = {
+        'order_ref': order_ref,
+        'student_code': student.code,
+        'school_code': student.school.code,
+        'plan_type': plan_type,
+        'plan_code': plan.code if plan else '',
+    }
+    try:
+        rzp_order = create_razorpay_order(amount_inr=amount, receipt=order_ref, notes=notes)
+    except PaymentGatewayError as exc:
+        return JsonResponse({'error': exc.error_code, 'message': str(exc)}, status=exc.status_code)
+
+    gateway_order_id = str(rzp_order.get('id') or '').strip()
+    if not gateway_order_id:
+        return JsonResponse({'error': 'GATEWAY_ERROR', 'message': 'Razorpay did not return an order id.'}, status=502)
+
+    user = request.user if (getattr(request, 'user', None) and request.user.is_authenticated) else None
+    payment_order = PaymentOrder.objects.create(
+        order_ref=order_ref,
+        gateway='razorpay',
+        gateway_order_id=gateway_order_id,
+        student=student,
+        school=student.school,
+        plan=plan,
+        plan_type=plan_type,
+        plan_name_cache=plan_name,
+        amount=amount,
+        currency=rzp_order.get('currency') or 'INR',
+        validity_days=validity_days,
+        status='Created',
+        initiated_by=user,
+    )
+
+    return JsonResponse({
+        'status': 'order_created',
+        'gateway': 'razorpay',
+        'key_id': settings.RAZORPAY_KEY_ID,
+        'order_id': payment_order.gateway_order_id,
+        'order_ref': payment_order.order_ref,
+        'amount': float(payment_order.amount),
+        'amount_paise': int(rzp_order.get('amount') or (payment_order.amount * 100)),
+        'currency': payment_order.currency,
+        'student_code': student.code,
+        'student_name': student.name,
+        'plan_type': payment_order.plan_type,
+        'plan_name': payment_order.plan_name_cache,
+        'prefill': {
+            'name': student.guardian_name or student.name,
+            'contact': student.primary_phone or '',
+        },
+    }, status=200)
+
+
+@csrf_exempt
+def payment_verify(request):
+    """Verify Razorpay checkout signature and atomically credit the student."""
+    if request.method != 'POST':
+        return JsonResponse({'error': 'METHOD_NOT_ALLOWED', 'message': 'POST required.'}, status=405)
+
+    data = _parse_request_data(request)
+    order_id = str(data.get('razorpay_order_id') or data.get('order_id') or '').strip()
+    payment_id = str(data.get('razorpay_payment_id') or data.get('payment_id') or '').strip()
+    signature = str(data.get('razorpay_signature') or data.get('signature') or '').strip()
+    if not (order_id and payment_id and signature):
+        return JsonResponse({
+            'error': 'PAYMENT_DETAILS_REQUIRED',
+            'message': 'razorpay_order_id, razorpay_payment_id, and razorpay_signature are required.',
+        }, status=400)
+
+    payment_order = PaymentOrder.objects.filter(gateway_order_id=order_id).select_related('student', 'school', 'plan').first()
+    if not payment_order:
+        return JsonResponse({'error': 'ORDER_NOT_FOUND', 'message': 'Payment order not found.'}, status=404)
+
+    allowed, status_code, error_code = _payment_caller_authorized(request, payment_order.student)
+    if not allowed:
+        return JsonResponse({'error': error_code, 'message': 'Authentication required for this order.'}, status=status_code)
+
+    if not verify_checkout_signature(order_id=order_id, payment_id=payment_id, signature=signature):
+        return JsonResponse({'error': 'INVALID_SIGNATURE', 'message': 'Payment signature verification failed.'}, status=401)
+
+    try:
+        order, recharge, already_processed = settle_payment_order(payment_order, payment_id)
+    except (ValueError, IntegrityError) as exc:
+        return JsonResponse({
+            'error': 'SETTLEMENT_FAILED',
+            'message': str(exc) if isinstance(exc, ValueError) else 'Payment reference already used.',
+        }, status=400)
+
+    student = order.student
+    student.refresh_from_db()
+    dur_limits = CallingDurationEngine.resolve_limits(student)
+    return JsonResponse({
+        'status': 'success',
+        'already_processed': already_processed,
+        'recharge_id': recharge.recharge_id,
+        'order_id': order.gateway_order_id,
+        'order_ref': order.order_ref,
+        'payment_id': payment_id,
+        'student_code': student.code,
+        'plan_type': recharge.plan_type,
+        'amount': float(order.amount),
+        'seconds_added': recharge.seconds_added,
+        'minutes_added': recharge.minutes_added,
+        'validity_days_added': recharge.validity_days_added,
+        'wallet_balance': float(student.wallet_balance),
+        'remaining_minutes': dur_limits['remaining_minutes'],
+        'remaining_seconds': dur_limits['remaining_seconds'],
+        'validity_expiry': student.validity_expiry.isoformat() if student.validity_expiry else None,
+    }, status=200)
+
+
+@csrf_exempt
+def razorpay_webhook(request):
+    """Direct Razorpay server-to-server webhook for payment.captured / order.paid / payment.failed."""
+    if request.method != 'POST':
+        return JsonResponse({'error': 'METHOD_NOT_ALLOWED', 'message': 'POST required.'}, status=405)
+
+    signature = request.headers.get('X-Razorpay-Signature', '').strip()
+    if not verify_webhook_signature(raw_body=request.body, signature=signature):
+        return JsonResponse({'error': 'INVALID_SIGNATURE', 'message': 'Invalid webhook signature.'}, status=401)
+
+    try:
+        payload = json.loads(request.body.decode('utf-8'))
+    except (ValueError, UnicodeDecodeError):
+        return JsonResponse({'error': 'INVALID_JSON'}, status=400)
+
+    event = str(payload.get('event') or '').strip()
+    payment_entity = (payload.get('payload') or {}).get('payment', {}).get('entity') or {}
+    order_entity = (payload.get('payload') or {}).get('order', {}).get('entity') or {}
+
+    order_id = str(payment_entity.get('order_id') or order_entity.get('id') or '').strip()
+    payment_id = str(payment_entity.get('id') or '').strip()
+
+    if not order_id:
+        return JsonResponse({'status': 'ignored', 'reason': 'missing_order_id'}, status=200)
+
+    payment_order = PaymentOrder.objects.filter(gateway_order_id=order_id).select_related('student', 'school', 'plan').first()
+    if not payment_order:
+        return JsonResponse({'status': 'ignored', 'reason': 'unknown_order'}, status=200)
+
+    if event in ('payment.captured', 'order.paid'):
+        if not payment_id:
+            return JsonResponse({'status': 'ignored', 'reason': 'missing_payment_id'}, status=200)
+        try:
+            order, recharge, already_processed = settle_payment_order(payment_order, payment_id)
+        except (ValueError, IntegrityError) as exc:
+            return JsonResponse({'error': 'SETTLEMENT_FAILED', 'message': str(exc)}, status=400)
+        return JsonResponse({
+            'status': 'success',
+            'already_processed': already_processed,
+            'order_id': order.gateway_order_id,
+            'recharge_id': recharge.recharge_id,
+        }, status=200)
+
+    if event == 'payment.failed':
+        if payment_order.status == 'Created':
+            reason = str(payment_entity.get('error_description') or payment_entity.get('error_reason') or 'Payment failed')[:255]
+            payment_order.status = 'Failed'
+            payment_order.failure_reason = reason
+            payment_order.save(update_fields=['status', 'failure_reason'])
+        return JsonResponse({'status': 'marked_failed', 'order_id': order_id}, status=200)
+
+    return JsonResponse({'status': 'ignored', 'event': event}, status=200)
 
 
 @csrf_exempt

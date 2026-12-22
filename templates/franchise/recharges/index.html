@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="{% static 'css/animations.css' %}">
   <link rel="stylesheet" href="{% static 'css/responsive.css' %}">
 </head>
-<body data-role="franchise" data-root="../../" data-route="franchise/recharges/index.html" data-section="Calling & Validity" data-page-title="Recharge Management">
+<body data-role="franchise" data-root="../../" data-route="franchise/recharges/index.html" data-section="Calling &amp; Recharges" data-page-title="Recharges">
   <div class="app-shell">
     <aside class="app-sidebar" id="app-sidebar">
       {% include 'includes/sidebar_franchise.html' %}
@@ -27,54 +27,129 @@
       <header class="app-topbar" id="app-topbar"></header>
       <main class="app-content">
 
-        <!-- Sleek Action Toolbar -->
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3 pb-2 border-bottom border-s2d">
           <div class="d-flex align-items-center gap-2">
             <span class="d-inline-block" style="width:8px;height:8px;border-radius:50%;background:#0d9488;"></span>
-            <span class="fw-semibold text-heading" style="font-size:0.92rem;">Recharge Requests &amp; Credit Allocations</span>
+            <span class="fw-semibold text-heading" style="font-size:0.92rem;">Recharges</span>
           </div>
         </div>
-        {% for message in messages %}<div class="alert alert-{% if message.tags == 'error' %}danger{% else %}success{% endif %}" role="status">{{ message }}</div>{% endfor %}
-        <div class="s2d-card mb-4">
-          <div class="s2d-card-header"><h2 class="s2d-card-title">Request Calling Credit</h2></div>
-          <div class="s2d-card-body">
+
+        {% for message in messages %}
+          <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}success{% endif %} mb-3" role="status">{{ message }}</div>
+        {% endfor %}
+
+        <!-- Quick KPI Summary -->
+        <div class="row g-3 mb-3">
+          <div class="col-md-4">
+            <div class="kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Pending Requests</span><span class="kpi-icon amber"><i data-lucide="clock"></i></span></div>
+              <div class="kpi-value">{{ pending_requests_count }}</div>
+            </div>
+          </div>
+          <div class="col-md-4">
+            <div class="kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Approved Recharges</span><span class="kpi-icon emerald"><i data-lucide="check-circle-2"></i></span></div>
+              <div class="kpi-value">{{ approved_recharges_count }}</div>
+            </div>
+          </div>
+          <div class="col-md-4">
+            <div class="kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Total Recharge Value</span><span class="kpi-icon sky"><i data-lucide="indian-rupee"></i></span></div>
+              <div class="kpi-value">{{ total_recharge_amount }}</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Simple 1-Row Request Form -->
+        <div class="s2d-card mb-3">
+          <div class="s2d-card-body py-3">
             {% if request_plans %}
               <form method="post" class="row g-3 align-items-end">
                 {% csrf_token %}
                 <input type="hidden" name="request_id" value="{{ request_id }}">
-                <div class="s2d-field col-md-4">
-                  <label class="s2d-label" for="request-student">Student Code</label>
-                  <input id="request-student" name="student_id" class="s2d-input" required>
-                </div>
-                <div class="s2d-field col-md-5">
-                  <label class="s2d-label" for="request-plan">Plan</label>
-                  <select id="request-plan" name="plan_code" class="s2d-select" required>
-                    <option value="">Choose a plan</option>
-                    {% for plan in request_plans %}<option value="{{ plan.code }}">{{ plan.name }} · ₹{{ plan.price }}{% if plan.school %} · {{ plan.school.name }}{% endif %}</option>{% endfor %}
+                <div class="s2d-field col-md-4 mb-0">
+                  <label class="s2d-label" for="request-student">Student <span class="req-star">*</span></label>
+                  <select id="request-student" name="student_id" class="s2d-select" required>
+                    <option value="">Select a student</option>
+                    {% for stu in request_students %}
+                      <option value="{{ stu.code }}">{{ stu.name }} ({{ stu.calling_code }}) · {{ stu.school.name }}</option>
+                    {% endfor %}
                   </select>
                 </div>
-                <div class="col-md-auto"><button type="submit" class="btn-s2d btn-s2d-primary">Submit Request</button></div>
+                <div class="s2d-field col-md-4 mb-0">
+                  <label class="s2d-label" for="request-plan">Plan <span class="req-star">*</span></label>
+                  <select id="request-plan" name="plan_code" class="s2d-select" required>
+                    <option value="">Select a plan</option>
+                    {% for plan in request_plans %}
+                      <option value="{{ plan.code }}">{{ plan.name }} · ₹{{ plan.price }}{% if plan.school %} ({{ plan.school.name }}){% endif %}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+                <div class="col-md-4 d-flex gap-2">
+                  <button type="button" id="payOnlineBtn" class="btn-s2d btn-s2d-primary flex-grow-1 justify-content-center">
+                    <i data-lucide="credit-card"></i><span>Pay Online</span>
+                  </button>
+                  <button type="submit" class="btn-s2d btn-s2d-secondary justify-content-center">
+                    <i data-lucide="send"></i><span>Request</span>
+                  </button>
+                </div>
               </form>
             {% else %}
-              <p class="mb-0">No active recharge plans are available for your schools.</p>
+              <div class="s2d-callout sky mb-0">
+                <i data-lucide="info"></i>
+                <div><strong>No active plans available yet.</strong> Once Super Admin adds a recharge plan for your schools, you can submit student recharge requests here.</div>
+              </div>
             {% endif %}
           </div>
         </div>
-        <div class="s2d-card mb-4">
-          <div class="s2d-card-header"><h2 class="s2d-card-title">Recent Credit Requests</h2></div>
-          <div class="s2d-table-wrap">
-            <table class="s2d-table">
-              <thead><tr><th>Student</th><th>School</th><th>Plan</th><th>Amount</th><th>Status</th></tr></thead>
-              <tbody>
-                {% for item in credit_requests %}
-                  <tr><td>{{ item.student.name }}</td><td>{{ item.school.name }}</td><td>{{ item.plan.name }}</td><td>₹{{ item.quoted_amount }}</td><td>{{ item.status }}</td></tr>
-                {% empty %}<tr><td colspan="5">No requests submitted.</td></tr>{% endfor %}
-              </tbody>
-            </table>
+
+        <!-- Unified Tabbed Table -->
+        <div class="s2d-tabs mb-3" data-s2d-tabs="fr-recharge-tabs" role="tablist">
+          <button type="button" class="s2d-tab-btn active" data-tab-target="fr-tab-requests">Requests ({{ credit_requests|length }})</button>
+          <button type="button" class="s2d-tab-btn" data-tab-target="fr-tab-history">History ({{ recharges|length }})</button>
+        </div>
+
+        <div id="fr-recharge-tabs">
+          <div class="s2d-tab-panel active" id="fr-tab-requests">
+            <div class="s2d-card">
+              <div class="s2d-table-wrap">
+                <table class="s2d-table">
+                  <thead>
+                    <tr>
+                      <th>Student</th>
+                      <th>School</th>
+                      <th>Plan</th>
+                      <th>Amount</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {% for item in credit_requests %}
+                      <tr>
+                        <td><span class="cell-primary">{{ item.student.name }}</span><span class="cell-sub mono-code">{{ item.student.calling_code }}</span></td>
+                        <td>{{ item.school.name }}</td>
+                        <td>{{ item.plan.name }}</td>
+                        <td class="mono-code">₹{{ item.quoted_amount }}</td>
+                        <td>
+                          <span class="s2d-badge {% if item.status == 'Approved' %}s2d-badge-success{% elif item.status == 'Rejected' %}s2d-badge-danger{% else %}s2d-badge-warning{% endif %}">{{ item.status }}</span>
+                        </td>
+                      </tr>
+                    {% empty %}
+                      <tr>
+                        <td colspan="5" class="text-center text-secondary-s2d py-4">No requests yet.</td>
+                      </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="s2d-tab-panel" id="fr-tab-history">
+            <div data-s2d-table="sa-recharge-history-table"></div>
           </div>
         </div>
-        <div data-s2d-table="sa-recharge-history-table"></div>
-    
+
       </main>
     </div>
   </div>
@@ -96,6 +171,108 @@
       window.S2D_DEMO.recharges = {{ recharges_json|safe }};
     }
   </script>
+  <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
   <script src="{% static 'js/app.js' %}"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', function() {
+      const payBtn = document.getElementById('payOnlineBtn');
+      const studentSel = document.getElementById('request-student');
+      const planSel = document.getElementById('request-plan');
+      if (!payBtn || !studentSel || !planSel) return;
+
+      function notify(title, description, type) {
+        if (window.S2DNotify && window.S2DNotify.show) {
+          window.S2DNotify.show({ title, description, type });
+        } else {
+          alert(`${title}: ${description}`);
+        }
+      }
+
+      function getCsrf() {
+        const inp = document.querySelector('input[name="csrfmiddlewaretoken"]');
+        return inp ? inp.value : '';
+      }
+
+      payBtn.addEventListener('click', async function() {
+        const studentCode = studentSel.value;
+        const planCode = planSel.value;
+        if (!studentCode || !planCode) {
+          notify('Selection Required', 'Select both a student and a recharge plan before paying online.', 'warning');
+          return;
+        }
+        payBtn.disabled = true;
+        try {
+          const orderRes = await fetch('/api/payments/create-order/', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-CSRFToken': getCsrf(),
+            },
+            body: JSON.stringify({ student_code: studentCode, plan_code: planCode }),
+          });
+          const order = await orderRes.json();
+          if (!orderRes.ok) {
+            notify('Payment Unavailable', order.message || order.error || 'Could not start online checkout.', 'danger');
+            payBtn.disabled = false;
+            return;
+          }
+          if (typeof window.Razorpay !== 'function') {
+            notify('Checkout Blocked', 'Razorpay Checkout script could not be loaded. Check internet access.', 'danger');
+            payBtn.disabled = false;
+            return;
+          }
+          const rzp = new window.Razorpay({
+            key: order.key_id,
+            amount: order.amount_paise,
+            currency: order.currency,
+            name: 'Source 2 Destination',
+            description: `${order.plan_name} — ${order.student_name}`,
+            order_id: order.order_id,
+            prefill: order.prefill || {},
+            theme: { color: '#0d9488' },
+            handler: async function(response) {
+              try {
+                const verifyRes = await fetch('/api/payments/verify/', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': getCsrf(),
+                  },
+                  body: JSON.stringify({
+                    razorpay_order_id: response.razorpay_order_id,
+                    razorpay_payment_id: response.razorpay_payment_id,
+                    razorpay_signature: response.razorpay_signature,
+                  }),
+                });
+                const verified = await verifyRes.json();
+                if (verifyRes.ok && verified.status === 'success') {
+                  notify('Payment Successful', `Recharge ${verified.recharge_id} applied to ${order.student_name}.`, 'success');
+                  setTimeout(() => window.location.reload(), 1200);
+                } else {
+                  notify('Verification Failed', verified.message || verified.error || 'Could not verify payment.', 'danger');
+                  payBtn.disabled = false;
+                }
+              } catch (err) {
+                notify('Verification Error', 'Payment completed, waiting for confirmation webhook.', 'warning');
+                payBtn.disabled = false;
+              }
+            },
+            modal: {
+              ondismiss: function() { payBtn.disabled = false; },
+            },
+          });
+          rzp.on('payment.failed', function(res) {
+            const msg = (res.error && res.error.description) || 'Payment failed at gateway.';
+            notify('Payment Failed', msg, 'danger');
+            payBtn.disabled = false;
+          });
+          rzp.open();
+        } catch (err) {
+          notify('Network Error', 'Unable to reach the payment server.', 'danger');
+          payBtn.disabled = false;
+        }
+      });
+    });
+  </script>
 </body>
 </html>

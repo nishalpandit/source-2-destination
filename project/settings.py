@@ -16,8 +16,29 @@ from os import environ
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+
+def _load_dotenv(env_path):
+    """Load simple KEY=VALUE entries from .env without overriding real environment vars."""
+    if not env_path.is_file():
+        return
+    for raw_line in env_path.read_text(encoding='utf-8').splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key, _, value = line.partition('=')
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and key not in environ:
+            environ[key] = value
+
+
+_load_dotenv(BASE_DIR / '.env')
+
 CALL_GATEWAY_SECRET = environ.get('CALL_GATEWAY_SECRET', '')
 PAYMENT_WEBHOOK_SECRET = environ.get('PAYMENT_WEBHOOK_SECRET', '')
+RAZORPAY_KEY_ID = environ.get('RAZORPAY_KEY_ID', '')
+RAZORPAY_KEY_SECRET = environ.get('RAZORPAY_KEY_SECRET', '')
+RAZORPAY_WEBHOOK_SECRET = environ.get('RAZORPAY_WEBHOOK_SECRET', '')
 
 
 # Quick-start development settings - unsuitable for production

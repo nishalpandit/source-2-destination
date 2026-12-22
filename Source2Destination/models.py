@@ -104,11 +104,13 @@ class School(models.Model):
         default='daily',
         db_index=True
     )
-    daily_duration_cap = models.PositiveIntegerField(default=15, help_text="Daily calling limit in minutes (5, 10, or 15)")
+    daily_duration_cap = models.PositiveIntegerField(
+        default=15,
+        help_text="Custom daily calling limit in minutes"
+    )
     weekly_call_limit = models.PositiveIntegerField(
-        choices=[(1, 'Once per week'), (2, 'Twice per week')],
         default=1,
-        help_text="Permitted calls per week when Weekly Plan is selected"
+        help_text="Custom permitted calls per week when Weekly Plan is selected"
     )
     weekly_max_call_duration = models.PositiveIntegerField(
         default=10,
@@ -163,30 +165,14 @@ class School(models.Model):
     notify_email_recharges = models.BooleanField(default=False, help_text="Send email receipts for recharges")
     notify_push_validity = models.BooleanField(default=True, help_text="Send push alerts for validity expiry")
 
-    # Subscription, Billing & Capacity
-    subscription_plan = models.CharField(
-        max_length=100,
-        default="Enterprise Boarding Annual",
-        db_index=True
+    # Capacity
+    max_student_capacity = models.PositiveIntegerField(
+        default=550,
+        help_text="Maximum number of students allowed in this school. Editable by Super Admin only."
     )
-    billing_cycle = models.CharField(
-        max_length=32,
-        default="Annually",
-        choices=[("Annually", "Annually"), ("Quarterly", "Quarterly"), ("Monthly", "Monthly")]
-    )
-    student_seats = models.PositiveIntegerField(default=550)
     active_students = models.PositiveIntegerField(default=0, db_index=True)
     enrolled_students = models.PositiveIntegerField(default=0)
     device_count = models.PositiveIntegerField(default=0)
-
-    # Account and Subscription Statuses
-    subscription_status = models.CharField(
-        max_length=20,
-        choices=[('Active', 'Active'), ('Expiring', 'Expiring'), ('Expired', 'Expired')],
-        default='Active',
-        db_index=True
-    )
-    subscription_expires_at = models.DateField(null=True, blank=True, db_index=True)
 
     status = models.CharField(
         max_length=20,
@@ -202,7 +188,6 @@ class School(models.Model):
         ordering = ['-id']
         indexes = [
             # High-performance composite indexes for 50k+ data querying
-            models.Index(fields=['status', 'subscription_status']),
             models.Index(fields=['franchise', 'status']),
             models.Index(fields=['city', 'status']),
             models.Index(fields=['name', 'code']),
@@ -243,6 +228,16 @@ class Student(models.Model):
     secondary_phone = models.CharField(max_length=32, blank=True, help_text="Secondary guardian backup number")
 
     # Calling balance & rules
+    billing_plan_type = models.CharField(
+        max_length=20,
+        choices=[
+            ('validity', 'Validity-Based Plan'),
+            ('pay_per_minute', 'Pay-Per-Minute Plan'),
+        ],
+        default='validity',
+        db_index=True,
+        help_text="Active calling/recharge plan type for this student (updated automatically on recharge)."
+    )
     remaining_minutes = models.PositiveIntegerField(default=120, help_text="Remaining monthly voice calling minutes")
     daily_limit_min = models.PositiveIntegerField(default=15, help_text="Daily calling duration limit in minutes")
     wallet_balance = models.DecimalField(max_digits=8, decimal_places=2, default=0, help_text="Prepaid credit balance (₹)")
@@ -986,58 +981,10 @@ class SchoolAdminProfile(models.Model):
         return f"{self.admin_id} · {self.name} ({self.school.name})"
 
 
-class CampusSubscription(models.Model):
-    """
-    Institutional SaaS Subscription Contract.
-    Tracks campus tier, device licensing, student quota, and annual recurring billing.
-    """
-    STATUS_CHOICES = [
-        ('Active', 'Active'),
-        ('Expiring Soon', 'Expiring Soon'),
-        ('Expired', 'Expired'),
-        ('Past Due', 'Past Due'),
-    ]
-    TIER_CHOICES = [
-        ('Standard Campus', 'Standard Campus'),
-        ('Enterprise Boarding', 'Enterprise Boarding'),
-        ('Premium Military / Gurukul', 'Premium Military / Gurukul'),
-    ]
-    BILLING_CHOICES = [
-        ('Annual', 'Annual'),
-        ('Semi-Annual', 'Semi-Annual'),
-        ('Quarterly', 'Quarterly'),
-        ('Monthly', 'Monthly'),
-    ]
-
-    subscription_id = models.CharField(max_length=64, unique=True, db_index=True, help_text="e.g. SUB-2026-001")
-    school = models.ForeignKey(School, on_delete=models.CASCADE, related_name='subscriptions', db_index=True)
-    plan_name = models.CharField(max_length=128, default="Enterprise Residential Tier")
-    tier = models.CharField(max_length=64, choices=TIER_CHOICES, default='Enterprise Boarding')
-    contract_value = models.DecimalField(max_digits=12, decimal_places=2, default=120000.00)
-    billing_cycle = models.CharField(max_length=32, choices=BILLING_CHOICES, default='Annual')
-    student_seats = models.PositiveIntegerField(default=500)
-    device_seats = models.PositiveIntegerField(default=10)
-    start_date = models.DateField(default=timezone.now)
-    expiry_date = models.DateField()
-    auto_renew = models.BooleanField(default=True)
-    status = models.CharField(max_length=32, choices=STATUS_CHOICES, default='Active', db_index=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        ordering = ['-start_date']
-        indexes = [
-            models.Index(fields=['school', 'status']),
-            models.Index(fields=['status', 'expiry_date']),
-        ]
-
-    def __str__(self):
-        return f"{self.subscription_id} · {self.school.name} ({self.tier})"
-
-
 class FinancialTransaction(models.Model):
     """
     Consolidated Institutional & Student Financial Ledger.
-    Records all recharges, subscription payments, credit allocations, and settlements.
+    Records all recharges, credit allocations, and settlements.
     """
     STATUS_CHOICES = [
         ('Successful', 'Successful'),
@@ -1047,9 +994,7 @@ class FinancialTransaction(models.Model):
     ]
     CATEGORY_CHOICES = [
         ('Student Recharge', 'Student Recharge'),
-        ('Annual Subscription', 'Annual Subscription'),
         ('Bulk Credit Allocation', 'Bulk Credit Allocation'),
-        ('Subscription Renewal', 'Subscription Renewal'),
         ('Hardware Deposit', 'Hardware Deposit'),
     ]
     PAYMENT_METHOD_CHOICES = [
@@ -1154,5 +1099,48 @@ class PlatformSetting(models.Model):
     def get_settings(cls):
         obj, _ = cls.objects.get_or_create(singleton_key="default")
         return obj
+
+
+class PaymentOrder(models.Model):
+    """
+    Server-tracked online payment order (Razorpay / UPI) for student recharges.
+    Ensures tamper-proof pricing and idempotent settlement across verify & webhook calls.
+    """
+    STATUS_CHOICES = [
+        ('Created', 'Created'),
+        ('Paid', 'Paid'),
+        ('Failed', 'Failed'),
+    ]
+
+    order_ref = models.CharField(max_length=64, unique=True, db_index=True)
+    gateway = models.CharField(max_length=32, default='razorpay')
+    gateway_order_id = models.CharField(max_length=128, unique=True, db_index=True)
+    gateway_payment_id = models.CharField(max_length=128, null=True, blank=True, unique=True)
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='payment_orders', db_index=True)
+    school = models.ForeignKey(School, on_delete=models.CASCADE, related_name='payment_orders', db_index=True)
+    plan = models.ForeignKey(RechargePlan, on_delete=models.SET_NULL, null=True, blank=True, related_name='payment_orders')
+    plan_type = models.CharField(max_length=20, choices=RechargePlan.PLAN_TYPE_CHOICES, default='pay_per_minute')
+    plan_name_cache = models.CharField(max_length=128, blank=True, default='')
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    currency = models.CharField(max_length=8, default='INR')
+    validity_days = models.PositiveIntegerField(null=True, blank=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Created', db_index=True)
+    recharge = models.OneToOneField(StudentRecharge, on_delete=models.SET_NULL, null=True, blank=True,
+                                     related_name='payment_order')
+    initiated_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True,
+                                     related_name='initiated_payment_orders')
+    failure_reason = models.CharField(max_length=255, blank=True, default='')
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+    paid_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['student', 'status']),
+            models.Index(fields=['school', 'status']),
+        ]
+
+    def __str__(self):
+        return f"{self.order_ref} · {self.gateway_order_id} · ₹{self.amount} ({self.status})"
 
 

@@ -599,3 +599,126 @@ Response :
     }
   ]
 }
+
+
+14. Razorpay / UPI Payment APIs
+
+14.1 List Recharge Plans
+GET /api/payments/plans/?student_code=STU-4001
+Optional filter: &plan_type=pay_per_minute or &plan_type=validity
+Headers:
+  Authorization: Bearer <session_token>
+  X-Device-Token: <device_token>
+
+Response (200):
+{
+  "student_code": "STU-4001",
+  "school": "DOON-01",
+  "rate_per_minute": 1.0,
+  "plans": [
+    {
+      "plan_code": "PLAN-100",
+      "plan_type": "pay_per_minute",
+      "name": "Talktime 100",
+      "price": 100.0,
+      "currency": "INR",
+      "validity_days": null,
+      "minutes": 100.0,
+      "auto_cutoff_minutes": null,
+      "badge": ""
+    },
+    {
+      "plan_code": "VAL-30",
+      "plan_type": "validity",
+      "name": "Validity 30 Days",
+      "price": 199.0,
+      "currency": "INR",
+      "validity_days": 30,
+      "minutes": 0,
+      "auto_cutoff_minutes": 5,
+      "badge": ""
+    }
+  ]
+}
+
+
+14.2 Create Payment Order
+POST /api/payments/create-order/
+Headers:
+  Content-Type: application/json
+  Authorization: Bearer <session_token>
+  X-Device-Token: <device_token>
+
+Request (plan):
+{
+  "student_code": "STU-4001",
+  "plan_code": "PLAN-100"
+}
+
+Request (custom pay-per-minute):
+{
+  "student_code": "STU-4001",
+  "plan_type": "pay_per_minute",
+  "amount": "100.00"
+}
+
+Response (200):
+{
+  "status": "order_created",
+  "gateway": "razorpay",
+  "key_id": "rzp_test_xxxxxxxxxxxx",
+  "order_id": "order_Q1AbCdEf123456",
+  "order_ref": "ORD-A1B2C3D4E5F67890",
+  "amount": 100.0,
+  "amount_paise": 10000,
+  "currency": "INR",
+  "student_code": "STU-4001",
+  "student_name": "Aarav Sharma",
+  "plan_type": "pay_per_minute",
+  "plan_name": "Pay-Per-Minute Top-Up (₹100.00)",
+  "prefill": {
+    "name": "Rajesh Sharma",
+    "contact": "+919810123456"
+  }
+}
+
+
+14.3 Verify Payment
+POST /api/payments/verify/
+Headers:
+  Content-Type: application/json
+  Authorization: Bearer <session_token>
+  X-Device-Token: <device_token>
+
+Request:
+{
+  "razorpay_order_id": "order_Q1AbCdEf123456",
+  "razorpay_payment_id": "pay_Q1XyZwVu987654",
+  "razorpay_signature": "<signature>"
+}
+
+Response (200):
+{
+  "status": "success",
+  "already_processed": false,
+  "recharge_id": "RCG-...",
+  "order_id": "order_Q1AbCdEf123456",
+  "order_ref": "ORD-A1B2C3D4E5F67890",
+  "payment_id": "pay_Q1XyZwVu987654",
+  "student_code": "STU-4001",
+  "plan_type": "pay_per_minute",
+  "amount": 100.0,
+  "seconds_added": 6000,
+  "minutes_added": 100,
+  "validity_days_added": 0,
+  "wallet_balance": 599.0,
+  "remaining_minutes": 599,
+  "remaining_seconds": 35940,
+  "validity_expiry": "2027-05-31"
+}
+
+
+14.4 Razorpay Webhook
+POST /api/payments/razorpay/webhook/
+Header: X-Razorpay-Signature
+Events: payment.captured, order.paid, payment.failed
