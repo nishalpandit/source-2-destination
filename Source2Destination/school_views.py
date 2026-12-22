@@ -28,7 +28,7 @@ from .access import active_school_profile, scoped_record
 from .device_access import revoke_device_credentials
 from .student_import import student_import_page
 from .validity_actions import extend_student_validity
-from .student_codes import CallingCodeUnavailable, create_student_with_code, rotate_student_code
+from .student_codes import CallingCodeUnavailable, SchoolCapacityReached, create_student_with_code, rotate_student_code
 from .input_validation import invalid_form, read_date, read_decimal, read_integer
 
 
@@ -326,7 +326,7 @@ def student_add(request):
                 pin=pin,
                 status=request.POST.get('status', 'Active')
             )
-        except CallingCodeUnavailable as exc:
+        except (CallingCodeUnavailable, SchoolCapacityReached) as exc:
             return HttpResponse(str(exc), status=409)
 
         # Create linked KYC Guardian record
@@ -967,11 +967,21 @@ def guardian_edit(request):
 
     if request.method == "POST" and guardian:
         guardian.name = request.POST.get('name', guardian.name).strip()
-        guardian.email = request.POST.get('email', guardian.email).strip()
+        if 'email' in request.POST:
+            guardian.email = request.POST.get('email', guardian.email).strip()
         if 'relation' in request.POST:
             guardian.relation = request.POST.get('relation')
-        guardian.father_phone = (request.POST.get('fatherPhone') or request.POST.get('father_phone', guardian.father_phone)).strip()
-        guardian.mother_phone = (request.POST.get('motherPhone') or request.POST.get('mother_phone', guardian.mother_phone)).strip()
+        if 'phone' in request.POST:
+            single_phone = request.POST.get('phone', '').strip()
+            if guardian.relation == 'Mother':
+                guardian.mother_phone = single_phone
+                guardian.father_phone = ''
+            else:
+                guardian.father_phone = single_phone
+                guardian.mother_phone = ''
+        else:
+            guardian.father_phone = (request.POST.get('fatherPhone') or request.POST.get('father_phone', guardian.father_phone)).strip()
+            guardian.mother_phone = (request.POST.get('motherPhone') or request.POST.get('mother_phone', guardian.mother_phone)).strip()
         if request.POST.get('emergencyPhone') or request.POST.get('emergency_phone'):
             guardian.emergency_phone = (request.POST.get('emergencyPhone') or request.POST.get('emergency_phone')).strip()
         if 'status' in request.POST:
@@ -1254,96 +1264,6 @@ def student_status(request):
     return render(request, 'school-admin/student-status/index.html', context)
 
 
-# --- 8. CALLING DURATION RULES & LIMITS ---
-@transaction.atomic
-def calling_duration(request):
-    """Manage school calling frequency (Daily 5/10/15m vs Weekly 1x/2x), plan type (Validity vs Pay-Per-Minute), and class overrides."""
-    from django import forms
-    from django.contrib import messages
-    from django.urls import reverse
-
-    school = get_current_school(request)
-    if request.method == 'POST':
-        school = School.objects.select_for_update().get(pk=school.pk)
-    global_rule = get_global_duration_rule()
-    campus_per_call, campus_daily = CallingDurationEngine.campus_limits(school, global_rule)
-    classes = list(AcademicClass.objects.filter(school=school, status='Active'))
-    classes_by_id = {str(academic_class.pk): academic_class for academic_class in classes}
-    scope = request.POST.get('scope') if request.method == 'POST' else request.GET.get('scope', '')
-    selected_class = classes_by_id.get(scope)
-    if scope not in ('', None, CallingDurationEngine.SCHOOL_SCOPE) and selected_class is None:
-        raise Http404('Class is unavailable for this school.')
-
-    is_franchise_managed = bool(school and school.franchise_id)
-    can_edit = (not is_franchise_managed) or (selected_class is not None)
-
-    rule = CallingDurationEngine.class_rule(school, selected_class.name) if selected_class else None
-    max_call = campus_per_call
-    daily_limit = school.daily_duration_cap if (school and school.daily_duration_cap in (5, 10, 15)) else min(15, campus_daily)
-    if rule:
-        daily_limit = min(daily_limit, rule.daily_cumulative_limit)
-        max_call = min(max_call, rule.max_call_duration, daily_limit)
-    call_ceiling = campus_per_call if (selected_class or is_franchise_managed) else global_rule.hard_max_call_duration
-    daily_ceiling = campus_daily if (selected_class or is_franchise_managed) else global_rule.max_daily_student_cap
-
-    class DurationForm(forms.Form):
-        max_call = forms.IntegerField(min_value=1, max_value=call_ceiling, label='Per-call limit')
-        daily_limit = forms.IntegerField(min_value=1, max_value=daily_ceiling, label='Daily cumulative limit')
-
-        def clean(self):
-            data = super().clean()
-            if 'max_call' in data and 'daily_limit' in data and data['max_call'] > data['daily_limit']:
-                self.add_error('max_call', 'The per-call limit must fit within the daily limit.')
-            return data
-
-    policy_post = request.method == 'POST' and request.POST.get('action') == 'save_school_policy'
-    policy_form = SchoolCallingPolicyForm(
-        request.POST if policy_post else None, instance=school,
-        ceiling=global_rule.hard_max_call_duration, readonly=is_franchise_managed,
-    )
-    if policy_post:
-        if is_franchise_managed:
-            return HttpResponse('This policy is managed by the school\'s franchise.', status=403)
-        if policy_form.is_valid():
-            policy_form.save()
-            messages.success(request, 'School calling policy saved.')
-            return redirect(reverse('source2destination:school_admin_calling_duration'))
-
-    form = DurationForm(request.POST if request.method == 'POST' and not policy_post else None,
-                        initial={'max_call': max_call, 'daily_limit': daily_limit})
-    for field in form.fields.values():
-        field.widget.attrs.update({'class': 's2d-input', 'style': 'max-width: 120px'})
-        if not can_edit:
-            field.widget.attrs['disabled'] = 'disabled'
-
-    if request.method == 'POST' and not policy_post:
-        if not can_edit:
-            messages.error(request, 'School-wide call time limits are controlled by your Franchise Partner. Select a specific class to set a lower limit.')
-            return redirect(reverse('source2destination:school_admin_calling_duration'))
-        if form.is_valid():
-            rules = CampusDurationRule.objects.filter(school=school, academic_class=selected_class)
-            if selected_class is None:
-                rules = rules.filter(scope=CallingDurationEngine.SCHOOL_SCOPE)
-            saved_rule = rules.order_by('pk').first() or CampusDurationRule(school=school, academic_class=selected_class)
-            saved_rule.scope = f'Class: {selected_class.name}' if selected_class else CallingDurationEngine.SCHOOL_SCOPE
-            saved_rule.max_call_duration = form.cleaned_data['max_call']
-            saved_rule.daily_cumulative_limit = form.cleaned_data['daily_limit']
-            saved_rule.save()
-            messages.success(request, 'Calling duration limits saved.')
-            url = reverse('source2destination:school_admin_calling_duration')
-            return redirect(f'{url}?scope={selected_class.pk}' if selected_class else url)
-
-    context = {
-        'school': school, 'is_franchise_managed': is_franchise_managed, 'can_edit': can_edit,
-        'global_rule': global_rule, 'standard_cap': campus_per_call, 'campus_daily': campus_daily,
-        'classes': classes, 'selected_class': selected_class, 'class_rule': rule,
-        'policy_form': policy_form, 'policy_school': school, 'policy_readonly': is_franchise_managed,
-        'selected_max_call': max_call, 'selected_daily': daily_limit,
-        'call_ceiling': call_ceiling, 'daily_ceiling': daily_ceiling, 'form': form,
-    }
-    return render(request, 'school-admin/calling-duration/index.html', context)
-
-
 # --- 9. CALLING SCHEDULES & EXCEPTION WINDOWS ---
 def calling_schedules(request):
     """Manage calling windows only for the authenticated administrator's school."""
@@ -1411,76 +1331,7 @@ def validity_overview(request):
             return result
         return redirect('/school-admin/validity/index.html')
 
-    return redirect('/school-admin/recharges/overview.html')
-
-
-# --- 11. RECHARGES MANAGEMENT & FINANCIAL LEDGER ---
-def recharges_overview(request):
-    """School Admin: Recharge desk overview and history."""
-    school = get_current_school(request)
-    recharges_qs = StudentRecharge.objects.filter(school=school).select_related('student', 'plan').order_by('-created_at')
-
-    recharges_data = [
-        {
-            "id": r.recharge_id,
-            "date": r.created_at.strftime("%Y-%m-%d %H:%M"),
-            "studentName": r.student.name,
-            "studentCode": r.student.calling_code,
-            "school": school.name,
-            "planName": r.plan_name_cache,
-            "minutesAdded": r.minutes_added,
-            "validityDays": r.validity_days_added,
-            "amount": float(r.amount),
-            "status": r.status,
-            "paymentMode": r.payment_mode,
-            "voucherRef": r.voucher_ref,
-        }
-        for r in recharges_qs
-    ]
-
-    context = {
-        "school": school,
-        "recharges": recharges_qs,
-        "recharges_json": json.dumps(recharges_data),
-    }
-    return render(request, 'school-admin/recharges/overview.html', context)
-
-
-def student_recharge(request):
-    """School Admin: Apply Validity-Based Plan or Pay-Per-Minute top-up for a student."""
-    from django.contrib import messages
-
-    school = get_current_school(request)
-    students = Student.objects.filter(school=school).order_by('name')
-    plans = RechargePlan.objects.filter(
-        Q(school=school) | Q(school__isnull=True), status='Active', plan_type=school.billing_plan_type,
-    ).order_by('price')
-
-    if request.method == 'POST':
-        student_id = (request.POST.get('student_id') or '').strip()
-        plan_id = (request.POST.get('plan_id') or '').strip()
-        student = students.filter(
-            Q(code=student_id) | Q(calling_code=student_id) | Q(pk=student_id if student_id.isdecimal() else 0),
-        ).first() if student_id else None
-        plan = plans.filter(code=plan_id).first() if plan_id else None
-        try:
-            if not student or (plan_id and not plan):
-                raise ValueError('Select an eligible student and recharge plan.')
-            RechargeService.process_recharge(
-                student, plan=plan, amount=None if plan else request.POST.get('amount'),
-                validity_days=request.POST.get('validity_days'),
-                payment_mode=request.POST.get('payment_mode') or 'Campus Bursar Desk Ledger',
-                voucher_ref=(request.POST.get('voucher_ref') or '')[:128],
-            )
-        except ValueError as exc:
-            messages.error(request, str(exc))
-        else:
-            messages.success(request, 'Recharge applied.')
-            return redirect('/school-admin/recharges/overview.html')
-
-    return render(request, 'school-admin/recharges/student-recharge.html', {
-        'school': school, 'students': students, 'plans': plans,
-    })
+    return redirect('/school-admin/dashboard.html')
 
 
 # --- 12. CALL HISTORY & TELEMETRY LOGS ---

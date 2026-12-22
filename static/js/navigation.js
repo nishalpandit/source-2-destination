@@ -73,13 +73,6 @@
           label: 'Billing & Fleet',
           items: [
             {
-              id: 'sa-subscriptions', label: 'Subscriptions', icon: 'layers',
-              children: [
-                { label: 'Plans & School Status', href: 'super-admin/subscriptions/overview.html' },
-                { label: 'Create / Assign Plan', href: 'super-admin/subscriptions/create.html' }
-              ]
-            },
-            {
               id: 'sa-payments', label: 'Payments & Ledger', icon: 'credit-card',
               href: 'super-admin/payments/overview.html'
             },
@@ -209,18 +202,10 @@
           ]
         },
         {
-          label: 'Calling Rules & Credits',
+          label: 'Calling',
           items: [
             { id: 'sa2-schedules', label: 'Calling Schedules', icon: 'calendar-range', href: 'school-admin/calling-schedules/index.html' },
-            { id: 'sa2-duration', label: 'Calling Duration', icon: 'timer', href: 'school-admin/calling-duration/index.html' },
             { id: 'sa2-validity', label: 'Student Validity', icon: 'calendar-check-2', href: 'school-admin/validity/index.html' },
-            {
-              id: 'sa2-recharges', label: 'Recharge Desk', icon: 'zap',
-              children: [
-                { label: 'Overview & History', href: 'school-admin/recharges/overview.html' },
-                { label: 'Recharge Student Account', href: 'school-admin/recharges/student-recharge.html' }
-              ]
-            },
             { id: 'sa2-calls', label: 'Campus Call History', icon: 'phone-call', href: 'school-admin/call-history/index.html' }
           ]
         },

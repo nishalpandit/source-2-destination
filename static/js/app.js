@@ -231,7 +231,6 @@
       callHistory: raw.callHistory || [],
       recharges: raw.recharges || [],
       transactions: raw.transactions || [],
-      subscriptions: raw.subscriptions || [],
       validityPlans: raw.validityPlans || [],
       callingSchedules: raw.callingSchedules || [],
       commissions: raw.commissions || [],
@@ -251,7 +250,6 @@
         searchPlaceholder: 'Search school name, code, city, or admin...',
         filters: [
           { key: 'franchise', label: 'Franchise', options: ['North India EduNet Partners', 'Western Scholastic Network', 'Southern Campus Connect', 'Central Heartland Edutech'] },
-          { key: 'subscriptionStatus', label: 'Subscription', options: ['Active', 'Expiring', 'Expired'] },
           { key: 'status', label: 'Status', options: ['Active', 'Suspended'] }
         ],
         exportFilename: 'super-admin-schools.csv',
@@ -259,8 +257,7 @@
           { key: 'name', label: 'School Identity', render: (r) => `<a href="${href('super-admin/schools/details.html')}?id=${r.id || r.code}" class="cell-primary">${r.name}</a><span class="cell-sub mono-code">${r.id || r.code} · ${r.city}</span>` },
           { key: 'franchise', label: 'Assigned Franchise' },
           { key: 'adminName', label: 'Primary Admin', render: (r) => `<span class="cell-primary" style="font-weight:500;">${r.adminName}</span><span class="cell-sub">${r.adminEmail}</span>` },
-          { key: 'students', label: 'Students', render: (r) => `<strong>${r.activeStudents ?? 0}</strong> <span class="text-secondary-s2d">/ ${r.students ?? r.studentSeats ?? 0}</span>` },
-          { key: 'subscriptionStatus', label: 'Subscription', render: (r) => `${badge(r.subscriptionStatus)}<span class="cell-sub">${r.subscriptionPlan}</span>` },
+          { key: 'students', label: 'Students', render: (r) => `<strong>${r.activeStudents ?? 0}</strong> <span class="text-secondary-s2d">/ ${r.students ?? 0}</span>` },
           { key: 'status', label: 'Account', render: (r) => badge(r.status) }
         ],
         rowActions: (r) => [
@@ -442,73 +439,12 @@
         ]
       }),
 
-      'sa-subscriptions-table': () => ({
-        data: D.subscriptions,
-        searchPlaceholder: 'Search school, subscription ID, or plan...',
-        filters: [
-          { key: 'status', label: 'Status', options: ['Active', 'Expiring', 'Expired'] },
-          { key: 'planName', label: 'Plan', options: ['Enterprise Boarding Annual', 'Campus Growth Annual', 'Standard Hostel Quarterly'] }
-        ],
-        dateFilterKey: 'expiryDate',
-        exportFilename: 'school-subscriptions.csv',
-        columns: [
-          { key: 'school', label: 'Subscribed School', render: (r) => `<span class="cell-primary">${r.school}</span><span class="cell-sub mono-code">${r.id} · ${r.franchise}</span>` },
-          { key: 'planName', label: 'Subscription Plan', render: (r) => `${r.planName}<span class="cell-sub">${r.studentSeats} students · ${r.deviceSeats} devices</span>` },
-          { key: 'amount', label: 'Contract Value', render: (r) => `<strong class="mono-code">${fmtMoney(r.amount)}</strong>` },
-          { key: 'expiryDate', label: 'Renewal Date', render: (r) => `<span class="mono-code">${r.expiryDate}</span><span class="cell-sub">${r.autoRenew}</span>` },
-          { key: 'status', label: 'Status', render: (r) => badge(r.status) }
-        ],
-        rowActions: (r) => [
-          { label: 'Edit Subscription', icon: 'pencil', href: `${href('super-admin/subscriptions/create.html')}?id=${encodeURIComponent(r.id)}` },
-          {
-            label: 'Renew Contract (+1 Yr)', icon: 'refresh-cw',
-            onClick: async (row, refresh) => {
-              const ok = await window.S2DModal.confirm({
-                title: 'Renew Annual Campus Subscription?',
-                recordLabel: `${row.school} · ${row.planName}`,
-                message: 'Extend the current term by one year. For expired contracts, the renewed term starts today.',
-                confirmLabel: 'Renew Contract (+1 Yr)',
-                serverAction: true,
-                variant: 'primary'
-              });
-              if (ok) {
-                try {
-                  const res = await fetch('/super-admin/subscriptions/renew/', {
-                    method: 'POST',
-                    headers: {
-                      'Content-Type': 'application/json',
-                      'X-CSRFToken': getCsrfToken(),
-                      'X-Requested-With': 'XMLHttpRequest'
-                    },
-                    body: JSON.stringify({
-                      subscription_id: row.id,
-                      years: 1
-                    })
-                  });
-                  const json = await res.json();
-                  if (res.ok && json.status === 'success') {
-                    row.status = 'Active';
-                    row.expiryDate = json.expiry_date;
-                    refresh();
-                    window.S2DNotify.show({ title: 'Subscription Renewed', description: `${row.school} contract successfully renewed through ${json.expiry_date} in database.`, type: 'success' });
-                    return;
-                  }
-                  window.S2DNotify.show({ title: 'Renewal Failed', description: json.message || 'The subscription could not be renewed.', type: 'danger' });
-                } catch (err) {
-                  window.S2DNotify.show({ title: 'Renewal Failed', description: 'The renewal request could not be completed.', type: 'danger' });
-                }
-              }
-            }
-          }
-        ]
-      }),
-
       'sa-payments-table': () => ({
         data: D.transactions,
         searchPlaceholder: 'Search transaction ID, gateway ref, or institution...',
         filters: [
           { key: 'status', label: 'Payment Status', options: ['Successful', 'Pending', 'Failed', 'Refunded'] },
-          { key: 'category', label: 'Category', options: ['Student Recharge', 'Annual Subscription', 'Bulk Credit Allocation', 'Subscription Renewal'] }
+          { key: 'category', label: 'Category', options: ['Student Recharge', 'Bulk Credit Allocation', 'Hardware Deposit'] }
         ],
         dateFilterKey: 'date',
         exportFilename: 'financial-transactions.csv',
@@ -625,7 +561,6 @@
         data: D.schools.filter((s) => s.franchiseId === 'FRN-101'),
         searchPlaceholder: 'Search assigned school name, city, or admin...',
         filters: [
-          { key: 'subscriptionStatus', label: 'Subscription', options: ['Active', 'Expiring', 'Expired'] },
           { key: 'status', label: 'Status', options: ['Active', 'Suspended'] }
         ],
         exportFilename: 'franchise-assigned-schools.csv',
@@ -633,7 +568,7 @@
           { key: 'name', label: 'Assigned School', render: (r) => `<a href="${href('franchise/schools/details.html')}?id=${r.id || r.code}" class="cell-primary">${r.name}</a><span class="cell-sub mono-code">${r.id || r.code} · Territory Allocated</span>` },
           { key: 'city', label: 'Location' },
           { key: 'adminName', label: 'Campus Admin', render: (r) => `${r.adminName}<span class="cell-sub">${r.adminEmail}</span>` },
-          { key: 'students', label: 'Students', render: (r) => `<strong>${r.activeStudents ?? 0}</strong> / ${r.students ?? r.studentSeats ?? 0}` },
+          { key: 'students', label: 'Students', render: (r) => `<strong>${r.activeStudents ?? 0}</strong> / ${r.students ?? 0}` },
           { key: 'callingMinutes', label: 'Monthly Usage', render: (r) => `<span class="mono-code">${(r.callingMinutes || (r.activeStudents || 0) * 45).toLocaleString()} mins</span>` },
           { key: 'status', label: 'Status', render: (r) => badge(r.status) }
         ],
@@ -742,7 +677,6 @@
           rowActions: (r) => [
             { label: 'View 360° Profile', icon: 'eye', href: `${href('school-admin/students/details.html')}?id=${r.id || r.code}` },
             { label: 'Edit Student', icon: 'pencil', href: `${href('school-admin/students/edit.html')}?id=${r.id || r.code}` },
-            { label: 'Recharge Credits', icon: 'zap', href: `${href('school-admin/recharges/student-recharge.html')}?student=${r.id || r.code}` },
             { divider: true },
             { label: r.status === 'Active' ? 'Deactivate Account' : 'Activate Account', icon: 'power', danger: r.status === 'Active', onClick: (row, refresh) => toggleRecordStatus(row, refresh, 'student', 'Active', 'Inactive') },
             { label: 'Suspend (Disciplinary Hold)', icon: 'ban', danger: true, onClick: (row, refresh) => toggleRecordStatus(row, refresh, 'student', 'Active', 'Suspended') }
@@ -986,7 +920,7 @@
     const allCollections = [
       ...(D.schools || []), ...(D.schoolAdmins || []), ...(D.students || []),
       ...(D.guardians || []), ...(D.wardens || []), ...(D.devices || []),
-      ...(D.transactions || []), ...(D.subscriptions || [])
+      ...(D.transactions || [])
     ];
     const found = allCollections.find((item) => item.id === recordId);
     if (!found) return;

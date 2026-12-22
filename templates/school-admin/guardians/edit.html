@@ -50,11 +50,8 @@
                   <option value="Other" {% if guardian.relation == 'Other' %}selected{% endif %}>Other</option>
                 </select>
               </div>
-              <div class="col-md-6 s2d-field"><label class="s2d-label">Email <span class="req-star">*</span></label><input type="email" name="email" class="s2d-input" data-bind-field="email" value="{{ guardian.email }}" required></div>
-              <div class="col-md-6 s2d-field"><label class="s2d-label">Father Authorized Phone <span class="req-star">*</span></label><input type="tel" name="fatherPhone" class="s2d-input" data-bind-field="fatherPhone" data-validate-phone="true" value="{{ guardian.father_phone }}" required></div>
-              <div class="col-md-4 s2d-field"><label class="s2d-label">Mother Authorized Phone</label><input type="tel" name="motherPhone" class="s2d-input" data-bind-field="motherPhone" value="{{ guardian.mother_phone }}"></div>
-              <div class="col-md-4 s2d-field"><label class="s2d-label">Emergency Backup Phone</label><input type="tel" name="emergencyPhone" class="s2d-input" value="{{ guardian.emergency_phone }}"></div>
-              <div class="col-md-4 s2d-field"><label class="s2d-label">Authorization Status</label>
+              <div class="col-md-6 s2d-field"><label class="s2d-label">Phone Number <span class="req-star">*</span></label><input type="tel" name="phone" class="s2d-input" data-validate-phone="true" value="{% if guardian.relation == 'Mother' %}{{ guardian.mother_phone|default:guardian.father_phone }}{% else %}{{ guardian.father_phone|default:guardian.mother_phone }}{% endif %}" required></div>
+              <div class="col-md-6 s2d-field"><label class="s2d-label">Authorization Status</label>
                 <select name="status" class="s2d-select" data-bind-field="status">
                   <option value="Active" {% if guardian.status == 'Active' %}selected{% endif %}>Active (Authorized)</option>
                   <option value="Inactive" {% if guardian.status == 'Inactive' %}selected{% endif %}>Revoked / Paused</option>
