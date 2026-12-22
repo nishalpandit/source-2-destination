@@ -58,12 +58,11 @@ class CallingDurationEngine:
     @classmethod
     def campus_limits(cls, school, global_rule):
         rule = cls.campus_rule(school)
-        daily_cap = min(global_rule.max_daily_student_cap,
-                        school.daily_duration_cap or global_rule.max_daily_student_cap)
-        per_call = rule.max_call_duration if rule else global_rule.default_call_duration
+        daily_cap = school.daily_duration_cap or global_rule.max_daily_student_cap
+        per_call = rule.max_call_duration if rule else daily_cap
         if rule:
             daily_cap = min(daily_cap, rule.daily_cumulative_limit)
-        return min(per_call, global_rule.hard_max_call_duration, daily_cap), daily_cap
+        return min(per_call, daily_cap), daily_cap
 
     @staticmethod
     def class_rule(school, class_name):
@@ -123,7 +122,7 @@ class CallingDurationEngine:
         global_rule = get_global_duration_rule()
         school = student.school if student else None
         frequency_type = getattr(school, 'calling_frequency_type', 'daily') if school else 'daily'
-        billing_plan_type = getattr(school, 'billing_plan_type', 'validity') if school else 'validity'
+        billing_plan_type = effective_billing_type(student) if student else (getattr(school, 'billing_plan_type', 'validity') if school else 'validity')
         auto_cutoff = 5
         weekly_call_limit = getattr(school, 'weekly_call_limit', 1) if school else 1
         weekly_max_duration = getattr(school, 'weekly_max_call_duration', 10) if school else 10
@@ -134,6 +133,7 @@ class CallingDurationEngine:
 
         if school:
             if frequency_type == 'weekly':
+                max_call_cap = weekly_max_duration
                 campus_rule = cls.campus_rule(school)
                 if campus_rule:
                     max_call_cap = min(max_call_cap, campus_rule.max_call_duration)
@@ -429,7 +429,7 @@ class RechargeService:
                          complimentary=False):
         student = Student.objects.select_for_update().select_related('school').get(pk=student.pk)
         school = student.school
-        billing_type = plan_type or (plan.plan_type if plan else school.billing_plan_type)
+        billing_type = plan_type or (plan.plan_type if plan else student.billing_plan_type)
         if complimentary and (billing_type != 'validity' or payment_reference):
             raise ValueError('Complimentary allocations are available for unpaid validity extensions only.')
         try:
@@ -446,8 +446,6 @@ class RechargeService:
                     raise ValueError('Payment reference is already linked to a different recharge.')
                 cls._record_verified_payment(existing)
                 return existing
-        if billing_type != school.billing_plan_type:
-            raise ValueError('The recharge type must match the school billing policy.')
         if plan and (plan.status != 'Active' or plan.school_id not in (None, school.pk)
                      or plan.plan_type != billing_type):
             raise ValueError('This plan is unavailable for the student.')
@@ -464,7 +462,9 @@ class RechargeService:
             if rate <= 0 or units < rate or balance >= 100000000 * 60:
                 raise ValueError('Top-up must buy at least one second and fit in the wallet.')
             seconds_added = balance // rate - cls.available_seconds(student)
+            student.billing_plan_type = 'pay_per_minute'
             cls.set_balance(student, balance)
+            student.save(update_fields=['billing_plan_type'])
         elif billing_type == 'validity':
             try:
                 days = int(plan.validity_days if plan else validity_days or school.default_validity_days)
@@ -475,7 +475,8 @@ class RechargeService:
             today = timezone.localdate(timezone=CallingDurationEngine._school_tz(student))
             base = max(student.validity_expiry or today - timedelta(days=1), today - timedelta(days=1))
             student.validity_expiry = base + timedelta(days=days)
-            student.save(update_fields=['validity_expiry'])
+            student.billing_plan_type = 'validity'
+            student.save(update_fields=['validity_expiry', 'billing_plan_type'])
         else:
             raise ValueError('Unsupported billing type.')
 
@@ -500,6 +501,27 @@ def validity_deadline(student):
     return None
 
 
+def effective_billing_type(student, now=None):
+    """
+    A student may hold both a Validity plan (expirable) and Pay-Per-Minute credit (never expires).
+    - If pay-per-minute is preferred and wallet > 0, use pay_per_minute.
+    - Otherwise if validity is active, use validity.
+    - Otherwise if wallet > 0 (even with expired validity), fall back to pay_per_minute.
+    """
+    now = now or timezone.now()
+    expiry = validity_deadline(student)
+    validity_active = expiry is not None and expiry > now
+    has_wallet = RechargeService.available_seconds(student) > 0
+    preferred = getattr(student, 'billing_plan_type', 'validity') or 'validity'
+    if preferred == 'pay_per_minute' and has_wallet:
+        return 'pay_per_minute'
+    if validity_active:
+        return 'validity'
+    if has_wallet:
+        return 'pay_per_minute'
+    return preferred
+
+
 class CallAuthorizationEngine:
     """Validates student status, session token, validity, whitelist, schedule, frequency, and duration."""
     @classmethod
@@ -522,7 +544,7 @@ class CallAuthorizationEngine:
             return False, 0, "Access denied: Student account is suspended or inactive. Contact school admin."
 
         school = student.school
-        billing_type = getattr(school, 'billing_plan_type', 'validity') if school else 'validity'
+        billing_type = effective_billing_type(student)
         frequency_type = getattr(school, 'calling_frequency_type', 'daily') if school else 'daily'
 
         if billing_type == 'validity':
@@ -596,7 +618,7 @@ class CallSessionManager:
         deadlines = [horizon]
         if school.calling_frequency_type == 'daily' or local.weekday() == 6:
             deadlines.append(midnight)
-        if school.billing_plan_type == 'validity':
+        if effective_billing_type(student, now) == 'validity':
             deadlines.append(validity_deadline(student))
 
         # Re-evaluate the schedule at transitions the call could reach.
@@ -662,7 +684,7 @@ class CallSessionManager:
         destination = f'+{digits}' if dialed_number.startswith('+') else digits
         session = CallingSession.objects.create(
             student=student, school=student.school, device_id=device_id, destination=destination,
-            billing_type=student.school.billing_plan_type, rate=student.school.rate_per_minute,
+            billing_type=effective_billing_type(student, now), rate=student.school.rate_per_minute,
             allowed_seconds=seconds, start_by=min(deadline, now + timedelta(seconds=60)), policy_deadline=deadline,
         )
         return {

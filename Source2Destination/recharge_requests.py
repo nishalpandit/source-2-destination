@@ -10,7 +10,7 @@ from .models import FranchiseRechargeRequest
 def _validate_plan(student, plan):
     school = student.school
     if (student.status != 'Active' or school.status != 'Active' or plan.status != 'Active'
-            or plan.school_id not in (None, school.pk) or plan.plan_type != school.billing_plan_type):
+            or plan.school_id not in (None, school.pk)):
         raise ValueError('The selected plan is unavailable for this student.')
 
 

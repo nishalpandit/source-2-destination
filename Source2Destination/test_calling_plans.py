@@ -24,7 +24,7 @@ class CallingPlanTests(TestCase):
                                             daily_duration_cap=10)
         self.student = Student.objects.create(
             code='TEST-STUDENT', calling_code='TEST-CALL', school=self.school, name='Student',
-            primary_phone='9812345678', pin='9245',
+            primary_phone='9812345678', pin='9245', daily_limit_min=self.school.daily_duration_cap,
         )
         self.device_token = 'kiosk-credential-for-test-fixture-only'
         self.device = KioskDevice.objects.create(
@@ -127,12 +127,49 @@ class CallingPlanTests(TestCase):
         self.assertEqual(self.student.wallet_balance, Decimal('99.50'))
 
     def test_daily_prepaid_stops_at_the_remaining_balance(self):
-        self.school.billing_plan_type = 'pay_per_minute'
-        self.school.save()
-        RechargeService.process_recharge(self.student, amount='0.50')
+        RechargeService.process_recharge(self.student, amount='0.50', plan_type='pay_per_minute')
+        self.student.refresh_from_db()
+        self.assertEqual(self.student.billing_plan_type, 'pay_per_minute')
         _, data = self.start(30)
         self.assertEqual(self.finish(data, 33).json()['remaining_seconds'], 0)
         self.assertEqual(self.login().json()['error'], 'BALANCE_EXHAUSTED')
+
+    def test_same_school_students_can_use_different_plan_types(self):
+        peer = Student.objects.create(
+            code='TEST-PEER-VAL', calling_code='TEST-PEER', school=self.school, name='Peer Student',
+            primary_phone='9812345679', pin='9245', daily_limit_min=10,
+        )
+        RechargeService.process_recharge(self.student, amount='100.00', plan_type='pay_per_minute')
+        RechargeService.process_recharge(peer, validity_days=7, plan_type='validity')
+        self.student.refresh_from_db()
+        peer.refresh_from_db()
+        ppm_limits = CallingDurationEngine.resolve_limits(self.student)
+        val_limits = CallingDurationEngine.resolve_limits(peer)
+        self.assertEqual(ppm_limits['billing_plan_type'], 'pay_per_minute')
+        self.assertEqual(ppm_limits['effective_call_seconds'], 600)
+        self.assertEqual(val_limits['billing_plan_type'], 'validity')
+        self.assertEqual(val_limits['auto_cutoff_minutes'], 5)
+        self.assertEqual(val_limits['effective_call_seconds'], 300)
+
+    def test_expired_validity_still_calls_using_per_minute_balance(self):
+        # Student has expired validity BUT non-expiring per-minute wallet balance
+        self.student.validity_expiry = (self.now - timedelta(days=5)).date()
+        self.student.billing_plan_type = 'validity'
+        self.student.wallet_balance = Decimal('50.00')
+        self.student.save(update_fields=['validity_expiry', 'billing_plan_type', 'wallet_balance'])
+
+        # Login & call MUST succeed on pay_per_minute without being blocked by expired validity
+        _, data = self.start(600)
+        res = self.finish(data, 60)
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()['amount_deducted'], 1.00)
+        self.student.refresh_from_db()
+        self.assertEqual(self.student.wallet_balance, Decimal('49.00'))
+
+        # Once wallet also reaches 0 while validity is expired, calls are blocked
+        self.student.wallet_balance = Decimal('0.00')
+        self.student.save(update_fields=['wallet_balance'])
+        self.assertEqual(self.login().status_code, 403)
 
     def test_controller_reconciles_at_the_school_schedule_deadline(self):
         self.now = self.now.replace(hour=15, minute=29, second=40)
@@ -147,30 +184,46 @@ class CallingPlanTests(TestCase):
         self.now += timedelta(days=1)
         self.assertEqual(self.login().json()['error'], 'VALIDITY_EXPIRED')
 
-    def test_school_policy_form_and_unavailable_catalog_plan(self):
+    def test_school_policy_form_custom_limits_and_removed_school_admin_routes(self):
+        self.client.force_login(get_user_model().objects.create_superuser('policy-hq-admin'))
+        policy = {
+            'action': 'save_school_policy', 'school': self.school.pk, 'calling_frequency_type': 'daily',
+            'daily_duration_cap': 45, 'weekly_call_limit': 4, 'weekly_max_call_duration': 10,
+            'billing_plan_type': 'validity', 'default_validity_days': 60, 'rate_per_minute': '1.00',
+        }
+        response = self.client.post('/super-admin/calling-duration/', {**policy, 'daily_duration_cap': 0})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Ensure this value is greater than or equal to 1.')
+        response = self.client.post('/super-admin/calling-duration/', {**policy, 'weekly_call_limit': 0})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Ensure this value is greater than or equal to 1.')
+        self.assertEqual(self.client.post('/super-admin/calling-duration/', policy).status_code, 302)
+        self.school.refresh_from_db()
+        self.student.refresh_from_db()
+        self.assertEqual(self.school.daily_duration_cap, 45)
+        self.assertEqual(self.student.daily_limit_min, 45)
+        self.assertEqual(self.school.weekly_call_limit, 4)
+        self.assertEqual(self.school.default_validity_days, 60)
+        limits = CallingDurationEngine.resolve_limits(self.student)
+        self.assertEqual(limits['effective_daily_cap'], 45)
+        self.assertEqual(limits['auto_cutoff_minutes'], 5)
+
+        from .models import Franchise
+        partner = get_user_model().objects.create_user('policy-franchise-admin')
+        franchise = Franchise.objects.create(user=partner, code='PLANS-FRN', name='Plans Franchise', status='Active')
+        self.school.franchise = franchise
+        self.school.save(update_fields=['franchise'])
+        self.client.force_login(partner)
+        fr_resp = self.client.post('/franchise/calling-duration/', {**policy, 'daily_duration_cap': 45})
+        self.assertEqual(fr_resp.status_code, 200)
+        self.assertContains(fr_resp, 'cannot exceed 30 minutes per day')
+
         user = get_user_model().objects.create_user('policy-school-admin')
         SchoolAdminProfile.objects.create(user=user, school=self.school, admin_id='PLANS-ADMIN')
         self.client.force_login(user)
-        policy = {
-            'action': 'save_school_policy', 'calling_frequency_type': 'daily', 'daily_duration_cap': 15,
-            'weekly_call_limit': 1, 'weekly_max_call_duration': 10, 'billing_plan_type': 'validity',
-            'default_validity_days': 60, 'rate_per_minute': '1.00',
-        }
-        response = self.client.post('/school-admin/calling-duration/', {**policy, 'daily_duration_cap': 12})
-        self.assertContains(response, 'Select a valid choice')
-        self.assertEqual(self.client.post('/school-admin/calling-duration/', policy).status_code, 302)
-        self.school.refresh_from_db()
-        self.assertEqual(self.school.daily_duration_cap, 15)
-        self.assertEqual(self.school.default_validity_days, 60)
-
-        other = School.objects.create(code='OTHER-PLANS', name='Other Campus')
-        plan = RechargePlan.objects.create(code='FOREIGN-PLAN', name='Foreign', school=other, price=100)
-        response = self.client.post('/school-admin/recharges/student-recharge.html', {
-            'student_id': self.student.code, 'plan_id': plan.code,
-        })
-        self.assertContains(response, 'Select an eligible student and recharge plan.')
-        self.assertFalse(StudentRecharge.objects.exists())
-        self.assertEqual(CallingDurationEngine.resolve_limits(self.student)['auto_cutoff_minutes'], 5)
+        for path in ('/school-admin/calling-duration/', '/school-admin/recharges/overview.html',
+                     '/school-admin/recharges/student-recharge.html'):
+            self.assertEqual(self.client.get(path).status_code, 404)
 
     def test_super_admin_can_create_a_pay_per_minute_plan(self):
         self.client.force_login(get_user_model().objects.create_superuser('hq-test'))
